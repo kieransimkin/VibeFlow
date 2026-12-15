@@ -37,7 +37,7 @@ def main(argv=None):
         parser.error("--build is separate from tests")
     root = args.temp_root or (Path(os.environ["VIBEFLOW_TEMP_ROOT"]) if os.environ.get("VIBEFLOW_TEMP_ROOT") else
             Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "VibeFlow" / "pytest-tmp"
-            if os.name == "nt" else Path("/tmp") if os.environ.get("GITHUB_ACTIONS") == "true" else ROOT / ".test-tmp")
+            if os.name == "nt" else Path("/tmp").resolve() if os.environ.get("GITHUB_ACTIONS") == "true" else ROOT / ".test-tmp")
     storage = helper()
     owner = storage.TemporaryDirectory(prefix="vf-check-", dir=root)
     with owner as scratch:

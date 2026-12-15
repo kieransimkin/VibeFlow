@@ -41,7 +41,7 @@ def pytest_configure(config):
     key = hashlib.sha256(str(checkout).casefold().encode("utf-8")).hexdigest()[:12]
     parent = (Path(supplied).absolute() if supplied else Path(configured).absolute() if configured else
               Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "VibeFlow" / "pytest-tmp"
-              if os.name == "nt" else Path("/tmp") if os.environ.get("GITHUB_ACTIONS") == "true"
+              if os.name == "nt" else Path("/tmp").resolve() if os.environ.get("GITHUB_ACTIONS") == "true"
               else checkout / ".test-tmp")
     prefix = f"vf-pytest-{key}-" if os.name == "nt" else "vf-pytest-"
     owner = TemporaryDirectory(prefix=prefix, dir=parent)
