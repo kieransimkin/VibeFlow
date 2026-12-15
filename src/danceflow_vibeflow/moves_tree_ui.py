@@ -116,12 +116,18 @@ def make_window(owner):
 
         def focus_frame(self, frame=None):
             if frame is not None:
-                self.key = run_key(frame)
-                self.selection = ("group", group_key(frame)[0], group_key(frame))
+                key, group = run_key(frame), group_key(frame)
+                selection = ("group", group[0], group)
+                if key != self.key or selection != self.selection:
+                    self.pixmap = None
+                    self.display()
+                self.key, self.selection = key, selection
+            self.note.setText("Loading workflow images…")
             self.invalidate()
             self.showNormal()
             self.raise_()
             self.activateWindow()
+            self.tick()
 
         def render_tree(self, tree):
             self.tree.blockSignals(True)

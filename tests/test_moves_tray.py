@@ -310,3 +310,88 @@ raise SystemExit(moves_tray.run_gui(SimpleNamespace(history_dir=Path(sys.argv[1]
     show_history=False, no_popups=False, smoke_test=True)))
 """
     subprocess.run([sys.executable, "-c", script, str(h.root), str(tmp_path)], env=env, timeout=20, check=True)
+
+
+
+def test_view_workflow_opens_before_archive_query_and_targets_displayed_frame(tmp_path):
+    pytest.importorskip("PySide6")
+    h = r.History(tmp_path / "archive")
+    first = h.put(*event(1, stage="final"))
+    h.put(*event(2, stage="final", job_id="different-job"))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    env["PYTHONPATH"] = str(Path(r.__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
+    script = r"""
+import sys
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from PySide6.QtCore import QSettings, QTimer, Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QPushButton
+from danceflow_vibeflow import moves_tray
+from danceflow_vibeflow.moves_composite import group_key, run_key
+from danceflow_vibeflow.moves_receiver import History
+
+path = Path(sys.argv[1])
+settings = QSettings
+settings.setDefaultFormat(settings.Format.IniFormat)
+settings.setPath(settings.Format.IniFormat, settings.Scope.UserScope, sys.argv[2])
+frame = History(path).get(int(sys.argv[3]))
+gui = threading.get_ident()
+entered, release = threading.Event(), threading.Event()
+original = History.workflow_keys
+original_get = History.get
+clicked = False
+
+def keys(self, **kwargs):
+    assert threading.get_ident() != gui
+    entered.set()
+    assert release.wait(5)
+    return original(self, **kwargs)
+
+def get(self, frame_id):
+    if clicked and threading.get_ident() == gui:
+        raise AssertionError("Popup click re-queried the archive on the GUI thread")
+    return original_get(self, frame_id)
+
+History.workflow_keys, History.get = keys, get
+from danceflow_vibeflow import moves_tree_ui
+original_make = moves_tree_ui.make_window
+
+def capture(owner):
+    workflow = original_make(owner)
+    def check():
+        global clicked
+        owner.popup.present(frame, 0, QPixmap())
+        button = next(b for b in owner.popup.findChildren(QPushButton) if b.text() == "View workflow")
+        clicked = True
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        group = group_key(frame)
+        if (not workflow.isVisible() or owner.popup.isVisible()
+                or workflow.key != run_key(frame)
+                or workflow.selection != ("group", group[0], group)
+                or not workflow.note.text().startswith("Loading")):
+            release.set()
+            return QApplication.exit(2)
+
+        def wait_for_preview():
+            if not entered.is_set():
+                return QTimer.singleShot(10, wait_for_preview)
+            release.set()
+            if (workflow.pixmap is not None and not workflow.pixmap.isNull()
+                    and workflow.tree.currentItem() is not None):
+                return QApplication.exit(0)
+            QTimer.singleShot(20, wait_for_preview)
+
+        QTimer.singleShot(0, wait_for_preview)
+        QTimer.singleShot(5000, lambda: QApplication.exit(3))
+    QTimer.singleShot(0, check)
+    return workflow
+
+moves_tree_ui.make_window = capture
+raise SystemExit(moves_tray.run_gui(SimpleNamespace(history_dir=path, show_history=False,
+    no_popups=True, smoke_test=False)))
+"""
+    subprocess.run([sys.executable, "-c", script, str(h.root), str(tmp_path), str(first.id)],
+                   env=env, timeout=20, check=True)

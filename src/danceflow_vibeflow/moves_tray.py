@@ -132,9 +132,12 @@ def run_gui(args, owner=None):
 
     class Popup(QWidget):
         def __init__(self, owner):
+            # Show without taking focus, but allow deliberate clicks to activate
+            # this tool window so Windows can foreground the workflow window.
             super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
-                             Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+                             Qt.WindowType.WindowStaysOnTopHint)
             self.owner = owner
+            self.frame = None
             self.frame_id = None
             self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
             self.setObjectName("movesPopup")
@@ -203,6 +206,7 @@ def run_gui(args, owner=None):
                                           frame.metadata.get("workflow_role") in {"output", "cached"}) else read_preview)
 
         def present(self, frame, backlog, pix):
+            self.frame = frame
             self.frame_id = frame.id
             if pix.isNull():
                 self.preview.setText("Preview unavailable — original saved")
@@ -234,9 +238,11 @@ def run_gui(args, owner=None):
             self.hide()
 
         def open_current(self):
-            self.dismiss()
-            if self.frame_id is not None:
-                self.owner.show_workflow(self.owner.history.get(self.frame_id))
+            # Use the frame on screen, even if the archive is busy or a newer
+            # preview is queued. Open the window before hiding the clicked tool.
+            if self.frame is not None:
+                self.owner.show_workflow(self.frame)
+                self.dismiss()
 
     class FacePopup(QWidget):
         """Independent, non-focus-stealing face discovery preview."""

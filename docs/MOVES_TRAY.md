@@ -177,7 +177,8 @@ rendering. The final two require the socket and Qt dependencies to be installed.
 ## Workflow image trees and assembled previews
 
 Open **Open workflow images** from the tray menu, or **View workflow** on a
-bitmap popup. The run selector includes normal RasterMoves jobs and explicitly
+bitmap popup to open the window immediately at the displayed image while its
+workflow loads. The run selector includes normal RasterMoves jobs and explicitly
 registered multi-process workflows. Expand a logical image node to inspect its
 model calls, inference passes and separate RGB/alpha streams. Failed/retried
 passes are separate canvases, never blended into the successful attempt.
