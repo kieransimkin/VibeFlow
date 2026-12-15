@@ -73,6 +73,7 @@ jobs:
           python -m pip check
           python -c 'import danceflow_vibeflow; import socketio; from PySide6.QtWidgets import QApplication; print(danceflow_vibeflow.__version__, danceflow_vibeflow.__file__)'
           python -m danceflow_vibeflow --version
+          python -m danceflow_vibeflow --check-runtime
       - name: Exercise installed package, actual IPC and Qt
         # Clear the source-tree pythonpath in pytest configuration; run against the wheel.
         run: python scripts/check.py --installed --full-suite

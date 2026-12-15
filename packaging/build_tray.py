@@ -107,6 +107,7 @@ def main():
                             "model": "fixture-reasoner", "role": "reasoning", "source": "hosted",
                             "text": "Synthetic Pondle result", "truncated": False,
                             "usage": {"input_tokens": 4, "output_tokens": 3}})
+        subprocess.run([str(binary), "--check-runtime"], check=True, timeout=30)
         subprocess.run([str(binary), "--history-dir", str(history.root), "--smoke-test", "--show-history"],
                        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, check=True, timeout=60)
     from danceflow_vibeflow import __version__

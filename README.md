@@ -51,6 +51,15 @@ RasterMoves imports the exact released Python package and starts the process-loc
 
 No PID file means launch a detached VibeFlow. A missed heartbeat for over 60 seconds causes a process-identity check; only a dead/reused PID can be replaced. The running tray is independent of producer lifetimes. Set `VIBEFLOW_EXECUTABLE` to an absolute native VibeFlow executable if preferred. `VIBEFLOW_AUTOSTART=0` prevents headless producers from launching the tray but never disables their own local sockets. The legacy tray-autostart alias `RASTERMOVES_TRAY_AUTOSTART=0` is still supported. The obsolete `VIBEFLOW_MOVES` and `RASTERMOVES_MOVES` settings are ignored. A newly launched tray may miss early frames because discovery is asynchronous and the protocol has no replay.
 
+If a desktop producer runs in a separate Python environment, use the full native
+build via an absolute `VIBEFLOW_EXECUTABLE`, or set `VIBEFLOW_PYTHON` to the
+absolute path to Python in a dedicated environment with the pinned
+`danceflow-vibeflow` package and dependencies installed (not a bare source
+checkout). The latter launches in isolated mode, so the producer's model
+environment cannot replace the tray's dependencies. Run
+`python -I -m danceflow_vibeflow --check-runtime` with that interpreter to
+verify it; this does not start the tray or access the archive.
+
 ```python
 from danceflow_vibeflow.moves import bitmap_job, workflow_scope, publish_bitmap
 

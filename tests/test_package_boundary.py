@@ -69,3 +69,44 @@ def test_headless_disables_only_tray(monkeypatch, autostart_flag):
         service = moves.ensure_service(producer=name)
         assert service is not None and service is moves.current_service(name)
     assert not tray_launches
+
+
+def test_configured_python_isolated_from_producer(monkeypatch, tmp_path):
+    executable = tmp_path / "desktop-python"
+    executable.touch()
+    monkeypatch.delenv("VIBEFLOW_EXECUTABLE", raising=False)
+    monkeypatch.delenv("RASTERMOVES_TRAY_EXECUTABLE", raising=False)
+    monkeypatch.setenv("VIBEFLOW_PYTHON", str(executable))
+    monkeypatch.setattr(supervisor.importlib.util, "find_spec", lambda name: None)
+    assert supervisor.launch_command() == [
+        str(executable), "-I", "-m", "danceflow_vibeflow"
+    ]
+
+
+def test_missing_socket_dependency_is_actionable(monkeypatch):
+    for key in ("VIBEFLOW_EXECUTABLE", "RASTERMOVES_TRAY_EXECUTABLE", "VIBEFLOW_PYTHON"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    monkeypatch.setattr(supervisor.importlib.util, "find_spec",
+                        lambda name: None if name == "aiohttp" else object())
+    with pytest.raises(OSError, match="aiohttp.*VIBEFLOW_PYTHON"):
+        supervisor.launch_command()
+
+
+def test_runtime_checker_fails_before_tray_start_when_aiohttp_missing(monkeypatch, capsys):
+    import builtins
+    from danceflow_vibeflow import moves_tray
+
+    actual_import = builtins.__import__
+
+    def without_aiohttp(name, *args, **kwargs):
+        if name == "aiohttp":
+            raise ModuleNotFoundError(name="aiohttp")
+        return actual_import(name, *args, **kwargs)
+
+    pytest.importorskip("PySide6")
+    monkeypatch.setattr(builtins, "__import__", without_aiohttp)
+    with pytest.raises(SystemExit) as exc:
+        moves_tray.main(["--check-runtime"])
+    assert exc.value.code == 1
+    assert "cannot load aiohttp" in capsys.readouterr().err

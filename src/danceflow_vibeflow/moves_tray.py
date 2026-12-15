@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import logging
 import json
+import os
 import time
 import sqlite3
 from pathlib import Path
@@ -1003,12 +1004,26 @@ def main(argv=None):
     parser.add_argument("--show-history", action="store_true", help="Open history on launch")
     parser.add_argument("--no-popups", action="store_true", help="Receive and archive without notifications")
     parser.add_argument("--version", action="version", version=f"VibeFlow {__version__}")
+    parser.add_argument("--check-runtime", action="store_true",
+                        help="Check tray and socket dependencies without starting the tray")
     parser.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    dependency = "PySide6"
     try:
-        import PySide6  # noqa: F401
-    except ImportError:
-        parser.exit(1, "Install the desktop dependencies: python -m pip install 'danceflow-vibeflow'\n")
+        from PySide6.QtWidgets import QSystemTrayIcon  # noqa: F401
+        dependency = "aiohttp"
+        from aiohttp import NamedPipeConnector, UnixConnector, web  # noqa: F401
+        if not hasattr(web, "NamedPipeSite" if os.name == "nt" else "UnixSite"):
+            raise ImportError("Missing local socket support", name="aiohttp.web")
+        dependency = "socketio"
+        import socketio  # noqa: F401
+    except (ImportError, OSError) as exc:
+        name = getattr(exc, "name", None) or dependency
+        parser.exit(1, f"VibeFlow cannot load {name}. Install danceflow-vibeflow "
+                       "with its dependencies into this Python environment.\n")
+    if args.check_runtime:
+        print("VibeFlow tray and socket dependencies are ready.")
+        return 0
     if args.smoke_test:
         # Packaging tests must not elect a real account-wide tray.
         return run_gui(args)

@@ -119,6 +119,10 @@ class Registry:
         return True
 
 
+class TrayRuntimeError(OSError):
+    """An actionable launch configuration error with no private path details."""
+
+
 def launch_command():
     override = os.environ.get("VIBEFLOW_EXECUTABLE") or os.environ.get("RASTERMOVES_TRAY_EXECUTABLE")
     if override:
@@ -126,13 +130,30 @@ def launch_command():
         if not path.is_absolute() or not path.is_file():
             raise OSError("VIBEFLOW_EXECUTABLE must be an absolute executable path")
         return [str(path)]
+    # Some producers use an isolated compute environment without a desktop
+    # runtime. An explicitly selected, fully installed Python can launch the
+    # tray without inheriting the producer's PYTHONPATH or user-site packages.
+    desktop_python = os.environ.get("VIBEFLOW_PYTHON")
+    if desktop_python:
+        executable = Path(desktop_python).expanduser()
+        if not executable.is_absolute() or not executable.is_file():
+            raise TrayRuntimeError("VIBEFLOW_PYTHON must be an absolute Python executable path")
+        if os.name == "nt" and executable.name.lower() == "python.exe":
+            windowless = executable.with_name("pythonw.exe")
+            if windowless.is_file():
+                executable = windowless
+        return [str(executable), "-I", "-m", "danceflow_vibeflow"]
     # Start the installed, pinned package, not an unrelated executable on PATH.
     # Frozen RasterMoves imports the same released wheel via its dedicated entrypoint.
     if getattr(sys, "frozen", False):
         executable = Path(os.environ.get("APPIMAGE", sys.executable))
         return [str(executable), "--vibeflow"]
-    if importlib.util.find_spec("PySide6") is None:
-        raise OSError("Install danceflow-vibeflow with its desktop dependencies or set VIBEFLOW_EXECUTABLE")
+    missing = [name for name in ("PySide6", "aiohttp", "socketio")
+               if importlib.util.find_spec(name) is None]
+    if missing:
+        raise TrayRuntimeError(f"VibeFlow tray dependencies missing: {', '.join(missing)}. "
+                      "Install danceflow-vibeflow in the producer runtime, or set "
+                      "VIBEFLOW_PYTHON or VIBEFLOW_EXECUTABLE.")
     executable = Path(sys.executable)
     if os.name == "nt" and executable.with_name("pythonw.exe").is_file():
         executable = executable.with_name("pythonw.exe")
@@ -224,8 +245,11 @@ class TrayMonitor:
             return record
         except Exception as exc:
             self.next_launch = self.clock() + self.timeout
-            log.warning("Cannot start VibeFlow (%s). Install danceflow-vibeflow or configure "
-                        "VIBEFLOW_EXECUTABLE; bitmap processing continues.", type(exc).__name__)
+            if isinstance(exc, TrayRuntimeError):
+                log.warning("%s Bitmap processing continues.", exc)
+            else:
+                log.warning("Cannot start VibeFlow (%s). Install danceflow-vibeflow or configure "
+                            "VIBEFLOW_EXECUTABLE; bitmap processing continues.", type(exc).__name__)
             return None
 
     async def check(self, read_heartbeat=probe):
@@ -377,7 +401,10 @@ class TrayOwner:
             loop.run_until_complete(self._serve())
         except Exception as exc:
             self.error = exc
-            log.warning("Tray heartbeat endpoint failed (%s)", type(exc).__name__)
+            if isinstance(exc, ModuleNotFoundError) and exc.name:
+                log.warning("Tray heartbeat dependency missing: %s", exc.name)
+            else:
+                log.warning("Tray heartbeat endpoint failed (%s)", type(exc).__name__)
         finally:
             self.ready.set()
             pending = asyncio.all_tasks(loop)
