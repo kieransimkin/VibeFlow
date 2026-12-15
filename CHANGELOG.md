@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Add Potbot Pondles: independent authenticated reasoning-result subscription, persistent history, plain-text viewer, coalesced notifications and native packaging smoke coverage.
+- Preserve the animated tray icon and all existing CUE, bitmap and generated-asset channels.
+
 ## 0.2.0
 
 - Add authenticated local CUE discovery events, a bounded asynchronous publisher, separate durable metadata history and coalesced desktop notifications. Face CUEs include bounded cropped JPEG previews and complete finite embeddings or cluster centroids, with preview history and face popups. Existing bitmap and asset channels remain compatible.

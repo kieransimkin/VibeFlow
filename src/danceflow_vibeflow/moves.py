@@ -32,6 +32,7 @@ MAX_SUBSCRIBERS = 8
 ASSET_GROUP = "assets"
 ASSET_EVENT = "asset"
 CUE_GROUP = "cue"
+PONDLE_GROUP = "pondles"
 _PRODUCER = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,31}\Z")
 _job: ContextVar[tuple[str, str] | None] = ContextVar("rastermoves_bitmap_job", default=None)
 _workflow: ContextVar[dict | None] = ContextVar("rastermoves_workflow", default=None)
@@ -171,6 +172,8 @@ class MovesService:
         self.interested = threading.Event()
         self.asset_interested = threading.Event()
         self.cue_interested = threading.Event()
+        self.pondle_interested = threading.Event()
+        self.pondle_subscribers = set()
         self.lock = threading.Lock()
         self.sequence = 0
         self.error = None
@@ -204,6 +207,7 @@ class MovesService:
             self.interested.clear()
             self.asset_interested.clear()
             self.cue_interested.clear()
+            self.pondle_interested.clear()
             self.ready.set()
             pending = asyncio.all_tasks(loop)
             for task in pending:
@@ -232,7 +236,7 @@ class MovesService:
 
         @self.sio.event
         async def subscribe(sid, group):
-            if group not in (GROUP, ASSET_GROUP, CUE_GROUP):
+            if group not in self._groups():
                 return {"ok": False, "error": "unknown group"}
             members, interested = self._group(group)
             if sid not in members and len(members) >= MAX_SUBSCRIBERS:
@@ -244,7 +248,7 @@ class MovesService:
 
         @self.sio.event
         async def unsubscribe(sid, group):
-            if group not in (GROUP, ASSET_GROUP, CUE_GROUP):
+            if group not in self._groups():
                 return {"ok": False}
             await self.sio.leave_room(sid, group)
             members, interested = self._group(group)
@@ -281,7 +285,7 @@ class MovesService:
             record = {"schema": SCHEMA, "pid": self.pid, "instance_id": self.instance_id,
                       "endpoint": self.path, "transport": "named-pipe" if os.name == "nt" else "unix",
                       "token": self.token, "started_ns": time.time_ns(),
-                      "producer": self.producer, "capabilities": [GROUP, ASSET_GROUP, CUE_GROUP]}
+                      "producer": self.producer, "capabilities": list(self._groups())}
             fd, scratch = allocate_file(self.directory, prefix=".producer-", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -297,6 +301,7 @@ class MovesService:
             self.interested.clear()
             self.asset_interested.clear()
             self.cue_interested.clear()
+            self.pondle_interested.clear()
             if published:
                 self.descriptor.unlink(missing_ok=True)
             try:
@@ -308,7 +313,13 @@ class MovesService:
                     if bound and os.name != "nt":
                         Path(self.path).unlink(missing_ok=True)
 
+    def _groups(self):
+        base = (GROUP, ASSET_GROUP, CUE_GROUP)
+        return (*base, PONDLE_GROUP) if self.producer == "Potbot" else base
+
     def _group(self, group):
+        if group == PONDLE_GROUP:
+            return self.pondle_subscribers, self.pondle_interested
         if group == ASSET_GROUP:
             return self.asset_subscribers, self.asset_interested
         if group == CUE_GROUP:
@@ -316,7 +327,7 @@ class MovesService:
         return self.subscribers, self.interested
 
     def _forget(self, sid):
-        for group in (GROUP, ASSET_GROUP, CUE_GROUP):
+        for group in self._groups():
             members, interested = self._group(group)
             members.discard(sid)
             if not members:
@@ -430,6 +441,38 @@ class MovesService:
                     future.cancel()
                 log.warning("CUE publication failed (%s)", type(exc).__name__)
 
+    async def _send_pondle(self, metadata):
+        async def send_one(sid):
+            try:
+                ack = await self.sio.call(PONDLE_GROUP, metadata, to=sid, timeout=ACK_TIMEOUT)
+                if not isinstance(ack, dict) or ack.get("ok") is not True:
+                    log.warning("Pondle not acknowledged by subscriber")
+            except Exception:
+                self._forget(sid)
+                await self.sio.disconnect(sid)
+        await asyncio.gather(*(send_one(sid) for sid in tuple(self.pondle_subscribers)), return_exceptions=True)
+
+    def publish_pondle(self, content):
+        if (self.producer != "Potbot" or not self.pondle_interested.is_set() or self.closed
+                or os.getpid() != self.pid or threading.current_thread() is self.thread):
+            return
+        from .pondles import checked_content
+        content = checked_content(content)
+        with self.lock:
+            if not self.pondle_interested.is_set() or self.closed:
+                return
+            self.sequence += 1
+            metadata = {**content, "schema": SCHEMA, "pid": self.pid, "instance_id": self.instance_id,
+                        "sequence": self.sequence, "timestamp_ns": time.time_ns()}
+            future = None
+            try:
+                future = asyncio.run_coroutine_threadsafe(self._send_pondle(metadata), self.loop)
+                future.result(timeout=ACK_TIMEOUT + 3)
+            except Exception as exc:
+                if future is not None:
+                    future.cancel()
+                log.warning("Pondle publication failed (%s)", type(exc).__name__)
+
     def close(self):
         if os.getpid() != self.pid:
             return
@@ -439,6 +482,7 @@ class MovesService:
         self.interested.clear()
         self.asset_interested.clear()
         self.cue_interested.clear()
+        self.pondle_interested.clear()
         if self.loop is not None and not self.loop.is_closed() and self.stop is not None:
             try:
                 self.loop.call_soon_threadsafe(self.stop.set)

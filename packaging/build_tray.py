@@ -100,6 +100,13 @@ def main():
                                      "face_embedding": {"encoding": "f64le-base64", "model": "fixture",
                                          "dimensions": 2, "role": "sample",
                                          "data": base64.b64encode(struct.pack("<2d", 0.25, -0.5)).decode("ascii")}}})
+        pondle_record = {"pid": 1, "instance_id": "c" * 32, "producer": "Potbot"}
+        history.put_pondle(pondle_record, {**pondle_record, "schema": 1, "sequence": 1,
+                            "timestamp_ns": time.time_ns(), "completed_ns": time.time_ns(),
+                            "kind": "reasoning.result", "result_id": "d" * 32, "provider": "fixture",
+                            "model": "fixture-reasoner", "role": "reasoning", "source": "hosted",
+                            "text": "Synthetic Pondle result", "truncated": False,
+                            "usage": {"input_tokens": 4, "output_tokens": 3}})
         subprocess.run([str(binary), "--history-dir", str(history.root), "--smoke-test", "--show-history"],
                        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, check=True, timeout=60)
     from danceflow_vibeflow import __version__

@@ -18,6 +18,7 @@ from typing import Callable
 from .moves import ASSET_EVENT, ASSET_GROUP, GROUP, SCHEMA, _private_directory, discover
 from .asset_stream import AssetArchive, AssetReceiver
 from .cues import GROUP as CUE_GROUP, validated_cue
+from .pondles import GROUP as PONDLE_GROUP, validated_pondle
 from .moves_workflow import ROLES, checked_workflow
 from .temporary import allocate_file
 
@@ -157,6 +158,11 @@ class History:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, received_ns INTEGER NOT NULL,
                 instance_id TEXT NOT NULL, sequence INTEGER NOT NULL, metadata TEXT NOT NULL,
                 UNIQUE(instance_id, sequence))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS pondles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, received_ns INTEGER NOT NULL,
+                result_id TEXT NOT NULL UNIQUE, instance_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL, metadata TEXT NOT NULL,
+                UNIQUE(instance_id, sequence))""")
             db.execute("CREATE INDEX IF NOT EXISTS workflow_lookup ON frames("
                        "json_extract(metadata, '$.workflow.id'), id)")
             db.execute("CREATE INDEX IF NOT EXISTS workflow_node_lookup ON frames("
@@ -209,6 +215,34 @@ class History:
                                  (received, instance, sequence, clean["stage"], json.dumps(clean),
                                   relative, len(payload)))
                 return Frame(row.lastrowid, received, clean, path, len(payload))
+
+    def put_pondle(self, record, event):
+        clean = validated_pondle(record, event)
+        with self._lock, self._connection() as db:
+            db.execute("INSERT OR IGNORE INTO pondles(received_ns,result_id,instance_id,sequence,metadata) VALUES (?,?,?,?,?)",
+                       (time.time_ns(), clean["result_id"], clean["instance_id"], clean["sequence"], json.dumps(clean)))
+
+    def latest_pondle_id(self):
+        with self._connection() as db:
+            return db.execute("SELECT COALESCE(MAX(id),0) FROM pondles").fetchone()[0]
+
+    def recent_pondles(self, *, before=None, limit=100):
+        limit = max(1, min(int(limit), 100))
+        where, args = (" WHERE id < ?", (before,)) if before is not None else ("", ())
+        with self._connection() as db:
+            rows = db.execute("SELECT id,received_ns,metadata FROM pondles" + where +
+                              " ORDER BY id DESC LIMIT ?", (*args, limit)).fetchall()
+        return [{"id": row[0], "received_ns": row[1], **json.loads(row[2])} for row in rows]
+
+    def pondles_since(self, cursor):
+        with self._connection() as db:
+            db.execute("BEGIN")
+            high = max(cursor, db.execute("SELECT COALESCE(MAX(id),0) FROM pondles").fetchone()[0])
+            count = db.execute("SELECT COUNT(*) FROM pondles WHERE id>? AND id<=?", (cursor, high)).fetchone()[0]
+            row = db.execute("SELECT id,received_ns,metadata FROM pondles WHERE id>? AND id<=? ORDER BY id DESC LIMIT 1",
+                             (cursor, high)).fetchone()
+        event = {"id": row[0], "received_ns": row[1], **json.loads(row[2])} if row else None
+        return high, event, count
 
     def put_cue(self, record, event):
         clean = validated_cue(record, event)
@@ -375,6 +409,16 @@ async def watch_instance(record, history: History, on_connection: Callable, on_e
                 on_error(f"PID {record['pid']}: asset not saved ({type(exc).__name__})")
                 return {"ok": False}
 
+        @sio.on(PONDLE_GROUP)
+        async def receive_pondle(event):
+            try:
+                async with ingest_lock:
+                    await asyncio.to_thread(history.put_pondle, record, event)
+                return {"ok": True}
+            except Exception as exc:
+                on_error(f"PID {record['pid']}: Pondle not saved ({type(exc).__name__})")
+                return {"ok": False}
+
         @sio.on(CUE_GROUP)
         async def receive_cue(event):
             try:
@@ -402,6 +446,11 @@ async def watch_instance(record, history: History, on_connection: Callable, on_e
                 if (not isinstance(reply, dict) or not reply.get("ok") or reply.get("schema") != SCHEMA
                         or reply.get("instance_id") != record["instance_id"]):
                     raise ValueError("CUE subscription was not confirmed")
+            if PONDLE_GROUP in record.get("capabilities", []):
+                reply = await sio.call("subscribe", PONDLE_GROUP, timeout=5)
+                if (not isinstance(reply, dict) or not reply.get("ok") or reply.get("schema") != SCHEMA
+                        or reply.get("instance_id") != record["instance_id"]):
+                    raise ValueError("Pondle subscription was not confirmed")
             on_connection(record, True)
             announced = True
             await lost.wait()

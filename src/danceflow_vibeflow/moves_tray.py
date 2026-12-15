@@ -17,6 +17,7 @@ from .moves_receiver import Frame, History, Receiver, history_directory
 from .moves_composite import Tree, compose, group_key
 from .asset_ui import describe_asset, make_asset_window
 from .cues import decode_face_embedding, decode_face_preview
+from .pondle_ui import describe_pondle, make_pondle_window
 
 
 def describe(frame: Frame) -> str:
@@ -479,6 +480,11 @@ def run_gui(args, owner=None):
             self.cursor = history.latest_id()  # no notification replay at startup
             self.window_cursor = self.cursor
             self.cue_cursor = history.latest_cue_id()
+            self.pondle_cursor = history.latest_pondle_id()
+            self.pondle_notifications = self.settings.value("pondleNotifications", True, type=bool)
+            self.pondle_pending = None
+            self.pondle_pending_count = 0
+            self.pondle_last_popup = 0.0
             self.cue_window = QWidget()
             self.cue_window.setWindowTitle("VibeFlow · CUE discoveries")
             self.cue_window.resize(720, 480)
@@ -525,6 +531,11 @@ def run_gui(args, owner=None):
             self.menu.addSeparator()
             self.menu.addAction("Open bitmap history", self.show_history)
             self.menu.addAction("Open CUE discoveries", self.show_cues)
+            self.menu.addAction("Open Pondles", lambda: self.pondle_window.focus())
+            pondle_toggle = self.menu.addAction("Pondle notifications")
+            pondle_toggle.setCheckable(True)
+            pondle_toggle.setChecked(self.pondle_notifications)
+            pondle_toggle.toggled.connect(self.set_pondle_notifications)
             cue_toggle = self.menu.addAction("CUE notifications")
             cue_toggle.setCheckable(True)
             cue_toggle.setChecked(self.cue_notifications)
@@ -549,6 +560,7 @@ def run_gui(args, owner=None):
             self.tray.messageClicked.connect(self.notification_clicked)
             self.window = ArchiveWindow(self)
             self.asset_window = make_asset_window(self)
+            self.pondle_window = make_pondle_window(self)
             self.last_notification = "bitmap"
             from .moves_tree_ui import make_window
             self.workflow_window = make_window(self)
@@ -574,10 +586,19 @@ def run_gui(args, owner=None):
         def notification_clicked(self):
             if self.last_notification == "asset":
                 self.asset_window.focus()
+            elif self.last_notification == "pondle":
+                self.pondle_window.focus()
             elif self.last_notification == "cue":
                 self.show_cues()
             else:
                 self.show_history()
+
+        def set_pondle_notifications(self, enabled):
+            self.pondle_notifications = enabled
+            self.settings.setValue("pondleNotifications", enabled)
+            self.pondle_cursor = self.history.latest_pondle_id()
+            self.pondle_pending = None
+            self.pondle_pending_count = 0
 
         def set_cue_notifications(self, enabled):
             self.cue_notifications = enabled
@@ -681,6 +702,9 @@ def run_gui(args, owner=None):
             self.skipped = 0
             self.cursor = self.history.latest_id()
             self.asset_cursor = self.history.assets.latest_id()
+            self.pondle_cursor = self.history.latest_pondle_id()
+            self.pondle_pending = None
+            self.pondle_pending_count = 0
             self.popup.dismiss()
             if mode == "paused":
                 self.dance.stop()
@@ -705,7 +729,7 @@ def run_gui(args, owner=None):
         def poll(self):
             state = self.receiver.status()
             text = ("Connected PIDs: " + ", ".join(map(str, state.pids)) if state.pids else
-                    "Waiting for asset and bitmap producers…")
+                    "Waiting for VibeFlow producers…")
             if state.last_error:
                 text += " · " + state.last_error
             self.status_action.setText(text)
@@ -753,6 +777,28 @@ def run_gui(args, owner=None):
                             self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 5000)
                         else:
                             self.window.status.setText(message)
+                self.pondle_window.poll()
+                self.pondle_cursor, pondle, count = self.history.pondles_since(self.pondle_cursor)
+                if pondle is not None:
+                    self.pondle_pending = pondle
+                    self.pondle_pending_count += count
+                if self.mode == "paused" or not self.pondle_notifications:
+                    self.pondle_pending = None
+                    self.pondle_pending_count = 0
+                elif self.pondle_pending is not None and time.monotonic() - self.pondle_last_popup >= 2:
+                    pondle, count = self.pondle_pending, self.pondle_pending_count
+                    self.pondle_pending = None
+                    self.pondle_pending_count = 0
+                    self.pondle_last_popup = time.monotonic()
+                    self.last_notification = "pondle"
+                    self.dance.notify()
+                    message = describe_pondle(pondle) + (f" (+{count - 1} more)" if count > 1 else "")
+                    # Keep result text off lock screens/OS notification logs.
+                    if QSystemTrayIcon.isSystemTrayAvailable():
+                        self.tray.showMessage("Potbot · Pondle received", message[:240],
+                                              QSystemTrayIcon.MessageIcon.Information, 5000)
+                    else:
+                        self.window.status.setText(message)
                 self.cue_cursor, cues, count = self.history.cues_since(self.cue_cursor, limit=1, prefer_face=True)
                 if count:
                     if self.cue_window.isVisible() and self.cue_follow:
@@ -797,6 +843,7 @@ def run_gui(args, owner=None):
             self.loader.close()
             self.workflow_window.shutdown()
             self.asset_window.hide()
+            self.pondle_window.close()
             self.cue_window.close()
             self.tray.hide()
             if not self.receiver.close():
@@ -834,6 +881,9 @@ def run_gui(args, owner=None):
             def smoke():
                 frames = history.recent(limit=1)
                 discoveries = history.recent_cues(limit=1)
+                pondles = history.recent_pondles(limit=1)
+                if pondles:
+                    controller.pondle_window.focus()
                 if discoveries:
                     controller.show_cues()
                     face = cue_face_pixmap(discoveries[0])
@@ -843,7 +893,10 @@ def run_gui(args, owner=None):
                     controller.show_history(frames[0].id)
                     controller.popup.show_frame(frames[0])
                 def check():
-                    if discoveries and (controller.cue_list.count() == 0 or
+                    if pondles and (controller.pondle_window.list.count() == 0 or
+                                    (pondles[0]["text"] or "") not in controller.pondle_window.detail.toPlainText()):
+                        app.exit(5)
+                    elif discoveries and (controller.cue_list.count() == 0 or
                                         controller.cue_list.item(0).data(Qt.ItemDataRole.UserRole)["id"] != discoveries[0]["id"]):
                         app.exit(3)
                     elif discoveries and "face_preview" in discoveries[0]["details"] and (

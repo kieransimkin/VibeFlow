@@ -11,7 +11,7 @@ The app and repository are named **VibeFlow**. The Python distribution is `dance
 After the initial release is verified:
 
 ```sh
-python -m pip install danceflow-vibeflow==0.2.0
+python -m pip install danceflow-vibeflow==0.3.0
 vibeflow
 ```
 
@@ -30,6 +30,18 @@ An interrupted transfer does not become a completed archive entry.
 
 See [asset transport](docs/ASSETS.md) for the protocol and producer API. The
 existing bitmap previews, zoom mosaics and history database remain compatible.
+
+## Pondles from Potbot
+
+A **Pondle** is a completed reasoning-model result, not a CUE discovery or an
+operational event. Potbot starts a named, authenticated local Socket.IO producer
+and uses the shared tray election. The dedicated `pondles` group carries model,
+provider, role, completion time, reported usage and a bounded plain-text result.
+Open **Pondles** from the tray menu to read persistent results; notifications
+show the model, not private result text. They can be disabled independently.
+No provider prompts, hidden thought traces, or execution authority are carried.
+See [Pondle protocol and privacy](docs/PONDLES.md). Upgrade/restart the tray to
+receive Pondles; older producers and their existing groups remain compatible.
 
 ## RasterMoves integration and migration
 
