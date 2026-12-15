@@ -29,7 +29,7 @@ with acknowledgement, contiguous offsets and final length/hash validation.
 An interrupted transfer does not become a completed archive entry.
 
 See [asset transport](docs/ASSETS.md) for the protocol and producer API. The
-existing bitmap previews, zoom mosaics and history database remain compatible.
+existing bitmap previews, zoom mosaics and history database remain compatible.\n**Open bitmap history** shows the window immediately and then loads archive\nrows and the selected bitmap preview in the background.
 
 ## Pondles from Potbot
 

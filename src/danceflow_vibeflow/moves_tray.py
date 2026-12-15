@@ -311,6 +311,11 @@ def run_gui(args, owner=None):
             self.owner = owner
             self.selected = None
             self.oldest = None
+            self.frames = {}
+            self.page_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="moves-history")
+            self.page_active = self.page_pending = None
+            self.page_timer = QTimer(self)
+            self.page_timer.timeout.connect(self.poll_page)
             self.setWindowTitle("VibeFlow · Live bitmap history")
             self.resize(960, 640)
             layout = QVBoxLayout(self)
@@ -409,7 +414,7 @@ def run_gui(args, owner=None):
         def select_item(self, current, _previous):
             if current is None:
                 return
-            self.display(self.owner.history.get(current.data(Qt.ItemDataRole.UserRole)))
+            self.display(self.frames.get(current.data(Qt.ItemDataRole.UserRole)))
 
         def display(self, frame):
             if frame is None:
@@ -422,6 +427,7 @@ def run_gui(args, owner=None):
 
         def append_frames(self, frames):
             for frame in frames:
+                self.frames[frame.id] = frame
                 timestamp = datetime.fromtimestamp(frame.received_ns / 1e9).strftime("%H:%M:%S")
                 item = QListWidgetItem(f"{timestamp}  #{frame.metadata['sequence']}\n{describe(frame)}")
                 item.setData(Qt.ItemDataRole.UserRole, frame.id)
@@ -430,27 +436,79 @@ def run_gui(args, owner=None):
                 self.oldest = frames[-1].id
             self.older.setEnabled(len(frames) == self.PAGE_SIZE)
 
+        def request_page(self, frame_id=None, *, before=None):
+            # Let the shell paint before constructing archive rows. Coalesce a
+            # burst of requests while the sole database worker is busy.
+            request = (frame_id, before, self.finals.isChecked())
+            if self.page_active is None or request != self.page_active[0]:
+                self.page_pending = request
+            else:
+                self.page_pending = None
+            if not self.frames:
+                self.preview.setText("Loading bitmap history…")
+            self.older.setEnabled(False)
+            if not self.page_timer.isActive():
+                self.page_timer.start(30)
+
+        def read_page(self, request):
+            frame_id, before, final_only = request
+            history = self.owner.history
+            frames = history.recent(before=before, limit=self.PAGE_SIZE, final_only=final_only)
+            extra = history.get(frame_id) if frame_id is not None and all(f.id != frame_id for f in frames) else None
+            return frames, extra
+
+        def poll_page(self):
+            if self.page_active is not None:
+                request, future = self.page_active
+                if not future.done():
+                    return
+                self.page_active = None
+                if self.page_pending is None:
+                    try:
+                        frames, extra = future.result()
+                    except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+                        logging.warning("Bitmap history load failed (%s)", type(exc).__name__)
+                        if not self.frames:
+                            self.preview.setText("Cannot load bitmap history. Choose Latest to retry.")
+                        self.older.setEnabled(self.oldest is not None)
+                    else:
+                        self.apply_page(request, frames, extra)
+            if self.page_pending is not None:
+                request, self.page_pending = self.page_pending, None
+                self.page_active = (request, self.page_executor.submit(self.read_page, request))
+            else:
+                self.page_timer.stop()
+
         def refresh(self, frame_id=None):
+            self.request_page(frame_id)
+
+        def apply_page(self, request, frames, extra):
+            frame_id, before, _final_only = request
+            if before is not None:
+                self.append_frames(frames)
+                return
             previous = self.selected.id if self.selected and not self.follow.isChecked() else None
             self.list.blockSignals(True)
-            self.list.clear()
-            self.oldest = None
-            self.append_frames(self.owner.history.recent(limit=self.PAGE_SIZE, final_only=self.finals.isChecked()))
-            wanted = frame_id if frame_id is not None else previous
-            row = next((i for i in range(self.list.count())
-                        if self.list.item(i).data(Qt.ItemDataRole.UserRole) == wanted), -1)
-            if row < 0 and frame_id is not None:
-                # A notification may refer to a row older than the current page.
-                frame = self.owner.history.get(frame_id)
-                if frame is not None:
-                    item = QListWidgetItem(describe(frame))
-                    item.setData(Qt.ItemDataRole.UserRole, frame.id)
+            try:
+                self.list.clear()
+                self.frames.clear()
+                self.oldest = None
+                self.append_frames(frames)
+                wanted = frame_id if frame_id is not None else previous
+                row = next((i for i in range(self.list.count())
+                            if self.list.item(i).data(Qt.ItemDataRole.UserRole) == wanted), -1)
+                if row < 0 and extra is not None:
+                    # Notifications can refer to a row older than the current page.
+                    self.frames[extra.id] = extra
+                    item = QListWidgetItem(describe(extra))
+                    item.setData(Qt.ItemDataRole.UserRole, extra.id)
                     self.list.insertItem(0, item)
                     row = 0
-            if row < 0 and self.list.count():
-                row = 0
-            self.list.setCurrentRow(row)
-            self.list.blockSignals(False)
+                if row < 0 and self.list.count():
+                    row = 0
+                self.list.setCurrentRow(row)
+            finally:
+                self.list.blockSignals(False)
             if row >= 0:
                 self.select_item(self.list.item(row), None)
             else:
@@ -461,10 +519,13 @@ def run_gui(args, owner=None):
                 self.original.setEnabled(False)
 
         def load_older(self):
-            if self.oldest is not None:
+            if self.oldest is not None and not self.page_timer.isActive():
                 self.follow.setChecked(False)
-                self.append_frames(self.owner.history.recent(before=self.oldest, limit=self.PAGE_SIZE,
-                                                             final_only=self.finals.isChecked()))
+                self.request_page(before=self.oldest)
+
+        def close_pages(self):
+            self.page_timer.stop()
+            self.page_executor.shutdown(wait=False, cancel_futures=True)
 
     class Controller:
         def __init__(self, app, history):
@@ -717,10 +778,12 @@ def run_gui(args, owner=None):
             if frame_id is not None:
                 self.window.follow.setChecked(False)
                 self.window.finals.setChecked(False)
-            self.window.refresh(frame_id)
             self.window.showNormal()
             self.window.raise_()
             self.window.activateWindow()
+            # A generic reopen must not discard a pending notification selection.
+            if frame_id is not None or not self.window.page_timer.isActive():
+                self.window.refresh(frame_id)
 
         def activate(self, reason):
             if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
@@ -755,9 +818,10 @@ def run_gui(args, owner=None):
                         self.pending.append(frame)
                 latest = self.history.latest_id()
                 if (self.window.isVisible() and self.window.follow.isChecked()
+                        and not self.window.page_timer.isActive()
                         and latest != self.window_cursor):
                     self.window.refresh()
-                self.window_cursor = latest
+                    self.window_cursor = latest
                 self.asset_window.poll()
                 asset_latest = self.history.assets.latest_id()
                 if asset_latest > self.asset_cursor:
@@ -840,6 +904,7 @@ def run_gui(args, owner=None):
             self.show_timer.stop()
             self.popup.dismiss()
             self.face_popup.dismiss()
+            self.window.close_pages()
             self.loader.close()
             self.workflow_window.shutdown()
             self.asset_window.hide()

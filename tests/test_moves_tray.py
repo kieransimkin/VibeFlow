@@ -175,3 +175,79 @@ def test_qt_offscreen_popup_smoke(tmp_path):
     env["PYTHONPATH"] = str(Path(r.__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
     subprocess.run([sys.executable, "-m", "danceflow_vibeflow.moves_tray", "--history-dir", str(h.root),
                     "--show-history", "--smoke-test"], env=env, timeout=25, check=True)
+
+
+
+def test_history_menu_paints_while_archive_load_is_blocked(tmp_path):
+    pytest.importorskip("PySide6")
+    h = r.History(tmp_path / "archive")
+    h.put(*event(stage="final"))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    env["PYTHONPATH"] = str(Path(r.__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
+    script = r"""
+import sys
+import threading
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QListWidget, QMenu
+from danceflow_vibeflow.moves_tray import main
+from danceflow_vibeflow.moves_receiver import History
+
+entered = threading.Event()
+released = threading.Event()
+inside_gui = threading.get_ident()
+old_recent = History.recent
+
+def slow_recent(self, **kwargs):
+    assert threading.get_ident() != inside_gui
+    entered.set()
+    assert released.wait(5), "GUI never painted while the archive read was blocked"
+    return old_recent(self, **kwargs)
+
+History.recent = slow_recent
+old_add = QMenu.addAction
+
+def add_action(self, *args):
+    action = old_add(self, *args)
+    if args[0] == "Open bitmap history":
+        def open_action():
+            wnd = next(w for w in QApplication.topLevelWidgets() if "Live bitmap history" in w.windowTitle())
+            wnd.hide()
+            action.trigger()
+            action.trigger()  # repeated tray click while loading
+            rows = wnd.findChild(QListWidget)
+            if not wnd.isVisible() or rows.count():
+                QApplication.exit(2)
+                return
+
+            def prove_responsive():
+                if not entered.is_set():
+                    QTimer.singleShot(10, prove_responsive)
+                    return
+                if not wnd.isVisible() or rows.count():
+                    QApplication.exit(3)
+                    return
+                released.set()
+                QTimer.singleShot(10, wait_for_rows)
+
+            def wait_for_rows():
+                if rows.count() == 1 and rows.currentRow() == 0:
+                    QApplication.quit()
+                else:
+                    QTimer.singleShot(20, wait_for_rows)
+
+            QTimer.singleShot(0, prove_responsive)
+            QTimer.singleShot(5000, lambda: QApplication.exit(4))
+
+        QTimer.singleShot(0, open_action)
+    return action
+
+QMenu.addAction = add_action
+# Use the real tray and its menu callback, but isolate singleton election
+# from the actual account's tray and archive.
+from danceflow_vibeflow import moves_tray
+from types import SimpleNamespace
+from pathlib import Path
+raise SystemExit(moves_tray.run_gui(SimpleNamespace(history_dir=Path(sys.argv[1]),
+    show_history=False, no_popups=True, smoke_test=False)))
+"""
+    subprocess.run([sys.executable, "-c", script, str(h.root)], env=env, timeout=20, check=True)
