@@ -534,6 +534,9 @@ def run_gui(args, owner=None):
             self.mode = self.settings.value("popupMode", "all", type=str)
             if self.mode not in {"all", "final", "paused"}:
                 self.mode = "all"
+            stored_resume = self.settings.value("popupResumeMode", "all", type=str)
+            self.resume_mode = (self.mode if self.mode != "paused" else
+                                stored_resume if stored_resume in {"all", "final"} else "all")
             if args.no_popups:
                 self.mode = "paused"
             self.pending = deque(maxlen=20)
@@ -611,7 +614,7 @@ def run_gui(args, owner=None):
                 action = QAction(label, self.menu)
                 action.setCheckable(True)
                 action.setChecked(mode == self.mode)
-                action.triggered.connect(lambda checked=False, value=mode: self.set_mode(value))
+                action.triggered.connect(lambda checked=False, value=mode: self.select_mode(value, checked))
                 self.menu.addAction(action)
                 self.mode_actions[mode] = action
             self.menu.addSeparator()
@@ -751,7 +754,20 @@ def run_gui(args, owner=None):
             self.settings.setValue("danceOnNotifications", enabled)
             self.dance.set_enabled(enabled)
 
+        def select_mode(self, mode, checked):
+            if mode == "paused" and not checked:
+                self.set_mode(self.resume_mode)
+            elif mode == self.mode:
+                # Current active mode is not a toggle. Re-check it without
+                # clearing pending frames or advancing archive cursors.
+                self.mode_actions[mode].setChecked(True)
+            else:
+                self.set_mode(mode)
+
         def set_mode(self, mode):
+            if mode != "paused":
+                self.resume_mode = mode
+                self.settings.setValue("popupResumeMode", mode)
             self.mode = mode
             self.settings.setValue("popupMode", mode)
             for key, action in self.mode_actions.items():

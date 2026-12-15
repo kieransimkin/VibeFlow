@@ -43,6 +43,8 @@ No provider prompts, hidden thought traces, or execution authority are carried.
 See [Pondle protocol and privacy](docs/PONDLES.md). Upgrade/restart the tray to
 receive Pondles; older producers and their existing groups remain compatible.
 
+In the tray menu, select **Pause notifications (keep receiving)** to mute popups while still archiving events. Click the checked item again to resume the previous notification mode (**All asset and bitmap notifications** or **Final outputs only**).
+
 ## RasterMoves integration and migration
 
 RasterMoves imports the exact released Python package and starts the process-local IPC service at CLI/GUI startup or its first library bitmap operation. All producers share the existing account-wide tray election lock, PID file, authenticated heartbeat and history archive. The existing `moves` schema 1, discovery paths, Windows named-pipe names, Unix sockets, Qt preferences and SQLite history are unchanged. The old RasterMoves tray can coexist during migration without spawning a duplicate; quit it after stopping old producers, then start VibeFlow. Existing `rastermoves.moves` imports continue to work through a compatibility module alias. The new public producer API is `danceflow_vibeflow.moves`.

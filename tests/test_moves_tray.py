@@ -251,3 +251,62 @@ raise SystemExit(moves_tray.run_gui(SimpleNamespace(history_dir=Path(sys.argv[1]
     show_history=False, no_popups=True, smoke_test=False)))
 """
     subprocess.run([sys.executable, "-c", script, str(h.root)], env=env, timeout=20, check=True)
+
+
+def test_pause_action_resumes_saved_mode(tmp_path):
+    pytest.importorskip("PySide6")
+    h = r.History(tmp_path / "archive")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    env["PYTHONPATH"] = str(Path(r.__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
+    script = r"""
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QApplication, QComboBox
+from danceflow_vibeflow import moves_tray
+
+QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, sys.argv[2])
+settings = QSettings("RasterMoves", "BitmapTray")
+settings.setValue("popupMode", "paused")
+settings.setValue("popupResumeMode", "final")
+settings.sync()
+original = QAction.setCheckable
+actions = {}
+labels = ("All asset and bitmap notifications", "Final outputs only", "Pause notifications (keep receiving)")
+def capture(self, flag):
+    original(self, flag)
+    if flag and self.text() in labels:
+        actions[self.text()] = self
+        if len(actions) == 3:
+            QTimer.singleShot(0, check)
+
+def check():
+    all_events, final, pause = [actions[key] for key in labels]
+    window = next(w for w in QApplication.topLevelWidgets() if "Live bitmap history" in w.windowTitle())
+    combo = window.findChild(QComboBox)
+    if not (pause.isChecked() and combo.currentData() == "paused"):
+        return QApplication.exit(2)
+    pause.trigger()
+    if not (final.isChecked() and not pause.isChecked() and combo.currentData() == "final"):
+        return QApplication.exit(3)
+    final.trigger()
+    if not (final.isChecked() and combo.currentData() == "final"):
+        return QApplication.exit(4)
+    all_events.trigger()
+    pause.trigger()
+    if not (pause.isChecked() and combo.currentData() == "paused"):
+        return QApplication.exit(5)
+    pause.trigger()
+    if not (all_events.isChecked() and not pause.isChecked() and combo.currentData() == "all"):
+        return QApplication.exit(6)
+    settings.sync()
+    QApplication.exit(0 if settings.value("popupResumeMode") == "all" else 7)
+
+QAction.setCheckable = capture
+raise SystemExit(moves_tray.run_gui(SimpleNamespace(history_dir=Path(sys.argv[1]),
+    show_history=False, no_popups=False, smoke_test=True)))
+"""
+    subprocess.run([sys.executable, "-c", script, str(h.root), str(tmp_path)], env=env, timeout=20, check=True)
