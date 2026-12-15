@@ -148,7 +148,7 @@ def test_real_two_producers_same_pid(tmp_path):
     pytest.importorskip("socketio")
     pytest.importorskip("aiohttp")
     # Short path for Unix socket limits, including macOS.
-    with TemporaryDirectory(prefix="vf-ipc-", dir="/tmp" if os.name != "nt" else None) as scratch:
+    with TemporaryDirectory(prefix="vf-ipc-", dir=Path("/tmp").resolve() if os.name != "nt" else None) as scratch:
         directory = Path(scratch) / "ipc"
         r = moves.MovesService(directory).start()
         f = moves.MovesService(directory, producer="FrameRudiments").start()
