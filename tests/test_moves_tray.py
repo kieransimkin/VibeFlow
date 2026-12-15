@@ -146,7 +146,7 @@ def test_live_socketio_archive(tmp_path):
     pytest.importorskip("aiohttp")
     # Short AF_UNIX path for macOS. The actual Windows named pipe connector
     # is exercised by this same test on a Windows runner.
-    with TemporaryDirectory(prefix="rmtray-", dir="/tmp" if os.name != "nt" else None) as scratch:
+    with TemporaryDirectory(prefix="rmtray-", dir=Path("/tmp").resolve() if os.name != "nt" else None) as scratch:
         registry = Path(scratch) / "ipc"
         history = r.History(tmp_path / "archive")
         service = moves.MovesService(registry).start()

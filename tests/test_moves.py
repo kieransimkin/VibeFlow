@@ -84,7 +84,7 @@ def test_actual_ipc_binary_group_and_cleanup(tmp_path):
     socketio = pytest.importorskip("socketio")
     aiohttp = pytest.importorskip("aiohttp")
     # macOS limits Unix socket paths to around 104 bytes; keep this fixture short.
-    scratch = TemporaryDirectory(prefix="rm-ipc-", dir="/tmp") if os.name != "nt" else None
+    scratch = TemporaryDirectory(prefix="rm-ipc-", dir=Path("/tmp").resolve()) if os.name != "nt" else None
     directory = (Path(scratch.name) if scratch else tmp_path) / "ipc"
     # Use a separate PID even if another test has already started the singleton.
     script = r'''

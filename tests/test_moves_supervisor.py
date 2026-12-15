@@ -192,7 +192,7 @@ def test_malformed_pidfile_is_not_removed(tmp_path):
 def test_real_local_heartbeat_authentication_and_cleanup():
     pytest.importorskip("aiohttp")
     # macOS AF_UNIX path length is short; Windows uses the real named pipe.
-    with TemporaryDirectory(prefix="rmhb-", dir="/tmp" if os.name != "nt" else None) as scratch:
+    with TemporaryDirectory(prefix="rmhb-", dir=Path("/tmp").resolve() if os.name != "nt" else None) as scratch:
         owner = s.TrayOwner(Path(scratch) / "ipc")
         assert owner.claim()
         try:
@@ -260,7 +260,7 @@ try:
 finally:
     owner.close()
 '''
-    with TemporaryDirectory(prefix="rmwatch-", dir="/tmp" if os.name != "nt" else None) as scratch:
+    with TemporaryDirectory(prefix="rmwatch-", dir=Path("/tmp").resolve() if os.name != "nt" else None) as scratch:
         directory = Path(scratch) / "ipc"
         monkeypatch.setenv("PYTHONPATH", str(Path(s.__file__).resolve().parents[1]) + os.pathsep + os.environ.get("PYTHONPATH", ""))
         monkeypatch.setattr(s, "launch_command", lambda: [sys.executable, "-c", code, str(directory)])
