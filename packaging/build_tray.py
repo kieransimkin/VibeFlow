@@ -74,6 +74,8 @@ def main():
     # Exercise the frozen application, including its Qt platform plugin, without
     # writing to the user's normal archive or needing a real desktop session.
     from PIL import Image
+    import base64
+    import struct
     from io import BytesIO
     import time
     from danceflow_vibeflow.moves_receiver import History
@@ -86,6 +88,17 @@ def main():
                              "encoding": "png", "width": 32, "height": 24, "mode": "RGB",
                              "canvas": [32, 24], "rect": [0, 0, 32, 24], "job_id": "synthetic",
                              "stage": "final", "operation": "packaging-smoke"}, stream.getvalue())
+        face = BytesIO()
+        Image.new("RGB", (32, 24), "green").save(face, "JPEG")
+        cue_record = {"pid": 1, "instance_id": "b" * 32, "producer": "PixelCue"}
+        history.put_cue(cue_record, {**cue_record, "schema": 1, "sequence": 1, "timestamp_ns": time.time_ns(),
+                                 "kind": "face.detected", "subject": "synthetic", "evidence": "interpretation",
+                                 "summary": "Synthetic face CUE", "details": {
+                                     "face_preview": {"mime_type": "image/jpeg", "width": 32, "height": 24,
+                                         "data": base64.b64encode(face.getvalue()).decode("ascii")},
+                                     "face_embedding": {"encoding": "f64le-base64", "model": "fixture",
+                                         "dimensions": 2, "role": "sample",
+                                         "data": base64.b64encode(struct.pack("<2d", 0.25, -0.5)).decode("ascii")}}})
         subprocess.run([str(binary), "--history-dir", str(history.root), "--smoke-test", "--show-history"],
                        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"}, check=True, timeout=60)
     from danceflow_vibeflow import __version__

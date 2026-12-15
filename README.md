@@ -63,3 +63,7 @@ On any platform, `python scripts/check.py -- tests/test_moves.py` is equivalent.
 PRs and pushes build and test a wheel and native applications on Windows, macOS and Linux. A `v<version>` tag matching `pyproject.toml` builds the same immutable source, tests and smoke-tests the installed wheel, and produces versioned native archives plus the wheel, source distribution and SHA-256 checksums. The tagged workflow publishes to PyPI using Trusted Publishing, then creates a GitHub release after all jobs pass. Configure the initial pending trusted publisher for `danceflow-vibeflow`: owner `kieransimkin`, repository `VibeFlow`, workflow `release.yml`, environment `pypi`. Never use the unrelated `vibeflow` PyPI project. See [release checklist](docs/RELEASING.md). Native artifacts are not notarized or authenticode signed.
 
 GPL-3.0-only; extracted from RasterMoves by Kieran Simkin. See [LICENSE](LICENSE).
+
+## CUE discoveries
+
+VibeFlow 0.2 adds a separate `cue` subscription over the same account-private IPC service. PixelCue and other producers can report measurements, model interpretations and discoveries without generating full bitmap attachments. Face CUEs can include a cropped JPEG and model-specific embedding or cluster centroid, displayed in discovery history and face notifications. The tray shows **Open CUE discoveries** and an independent CUE notification toggle. See [CUE protocol](docs/CUES.md) for producer API, limits and compatibility. Restart an older tray after upgrading; existing bitmap-only clients and producers remain compatible.

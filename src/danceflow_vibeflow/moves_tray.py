@@ -6,6 +6,8 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import logging
+import json
+import time
 import sqlite3
 from pathlib import Path
 import sys
@@ -14,6 +16,7 @@ from . import __version__
 from .moves_receiver import Frame, History, Receiver, history_directory
 from .moves_composite import Tree, compose, group_key
 from .asset_ui import describe_asset, make_asset_window
+from .cues import decode_face_embedding, decode_face_preview
 
 
 def describe(frame: Frame) -> str:
@@ -43,13 +46,23 @@ def run_gui(args, owner=None):
     from PySide6.QtGui import QAction, QIcon, QPixmap, QImage, QImageReader, QDesktopServices, QPainter, QColor
     from PySide6.QtWidgets import (QApplication, QSystemTrayIcon, QWidget, QVBoxLayout, QHBoxLayout,
                                   QLabel, QPushButton, QListWidget, QListWidgetItem, QMenu, QCheckBox,
-                                  QSplitter, QMessageBox, QAbstractItemView, QSizePolicy, QComboBox)
+                                  QSplitter, QMessageBox, QAbstractItemView, QSizePolicy, QComboBox, QPlainTextEdit)
 
     def text_label(text=""):
         label = QLabel(text)
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
         return label
+
+    def cue_face_pixmap(event):
+        try:
+            data = decode_face_preview(event["details"]["face_preview"])
+            pix = QPixmap()
+            if pix.loadFromData(data, "JPEG"):
+                return pix
+        except (KeyError, TypeError, ValueError):
+            pass
+        return QPixmap()
 
     def read_preview(path: Path, bounds: QSize):
         reader = QImageReader(str(path), b"png")
@@ -231,6 +244,72 @@ def run_gui(args, owner=None):
             if self.frame_id is not None:
                 self.owner.show_workflow(self.owner.history.get(self.frame_id))
 
+    class FacePopup(QWidget):
+        """Independent, non-focus-stealing face discovery preview."""
+        def __init__(self, owner):
+            super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
+                             Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+            self.owner = owner
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            self.setObjectName("facePopup")
+            self.setStyleSheet("QWidget#facePopup { background: #182431; border: 1px solid #53687d; border-radius: 12px; }"
+                               "QLabel { color: #f2f6fc; background: transparent; }"
+                               "QPushButton { color: #f2f6fc; background: #30455a; padding: 6px; border-radius: 6px; }")
+            self.setFixedWidth(300)
+            layout = QVBoxLayout(self)
+            top = QHBoxLayout()
+            top.addWidget(text_label("VIBEFLOW · FACE DISCOVERY"), 1)
+            close = QPushButton("×")
+            close.clicked.connect(self.dismiss)
+            top.addWidget(close)
+            layout.addLayout(top)
+            self.preview = QLabel()
+            self.preview.setFixedSize(192, 192)
+            self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(self.preview, alignment=Qt.AlignmentFlag.AlignHCenter)
+            self.title = text_label()
+            layout.addWidget(self.title)
+            self.subject = text_label()
+            layout.addWidget(self.subject)
+            button = QPushButton("View CUE discoveries")
+            button.clicked.connect(self.open_history)
+            layout.addWidget(button)
+            self.timer = QTimer(self)
+            self.timer.setSingleShot(True)
+            self.timer.timeout.connect(self.dismiss)
+
+        def present(self, event, pix, count=1):
+            if pix.isNull():
+                return
+            self.preview.setPixmap(pix.scaled(self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                              Qt.TransformationMode.SmoothTransformation))
+            self.title.setText(event["summary"][:180] + (f" (+{count-1} more)" if count > 1 else ""))
+            self.subject.setText(event["subject"][:100])
+            self.adjustSize()
+            tray_rect = self.owner.tray.geometry()
+            screen = QApplication.screenAt(tray_rect.center()) if tray_rect.isValid() else None
+            screen = screen or QApplication.primaryScreen()
+            if screen is not None:
+                area = screen.availableGeometry()
+                # Reserve the usual bitmap popup's right-hand position.
+                x = area.right() - self.width() - 370
+                y = area.bottom() - self.height() - 12
+                if tray_rect.isValid() and tray_rect.center().y() < area.center().y():
+                    y = area.top() + 12
+                self.move(max(area.left(), x), max(area.top(), y))
+            self.show()
+            self.raise_()
+            self.timer.start(5000)
+
+        def dismiss(self):
+            self.timer.stop()
+            self.hide()
+            self.preview.clear()
+
+        def open_history(self):
+            self.dismiss()
+            self.owner.show_cues()
+
     class ArchiveWindow(QWidget):
         PAGE_SIZE = 100
 
@@ -407,6 +486,38 @@ def run_gui(args, owner=None):
             self.skipped = 0
             self.cursor = history.latest_id()  # no notification replay at startup
             self.window_cursor = self.cursor
+            self.cue_cursor = history.latest_cue_id()
+            self.cue_window = QWidget()
+            self.cue_window.setWindowTitle("VibeFlow · CUE discoveries")
+            self.cue_window.resize(720, 480)
+            cue_layout = QVBoxLayout(self.cue_window)
+            self.cue_list = QListWidget()
+            self.cue_list.setIconSize(QSize(64, 64))
+            self.cue_preview = QLabel()
+            self.cue_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.cue_preview.hide()
+            self.cue_copy_embedding = QPushButton("Copy face embedding (JSON)")
+            self.cue_copy_embedding.clicked.connect(self.copy_cue_embedding)
+            self.cue_copy_embedding.setEnabled(False)
+            self.cue_detail = QPlainTextEdit()
+            self.cue_detail.setReadOnly(True)
+            self.cue_detail.setMaximumBlockCount(500)
+            cue_layout.addWidget(self.cue_list, 1)
+            cue_layout.addWidget(self.cue_preview)
+            cue_layout.addWidget(self.cue_detail, 1)
+            cue_layout.addWidget(self.cue_copy_embedding)
+            self.cue_list.currentItemChanged.connect(self.select_cue)
+            older = QPushButton("Load older discoveries")
+            older.clicked.connect(self.load_older_cues)
+            cue_layout.addWidget(older)
+            newest = QPushButton("Back to latest discoveries")
+            newest.clicked.connect(self.show_cues)
+            cue_layout.addWidget(newest)
+            self.cue_notifications = self.settings.value("cueNotifications", True, type=bool)
+            self.cue_last_popup = 0.0
+            self.cue_pending = None
+            self.cue_pending_count = 0
+            self.cue_follow = True
             self.asset_cursor = history.assets.latest_id()
             self.receiver = Receiver(history)
             self.loader = PreviewLoader()
@@ -416,6 +527,11 @@ def run_gui(args, owner=None):
             self.status_action.setEnabled(False)
             self.menu.addSeparator()
             self.menu.addAction("Open bitmap history", self.show_history)
+            self.menu.addAction("Open CUE discoveries", self.show_cues)
+            cue_toggle = self.menu.addAction("CUE notifications")
+            cue_toggle.setCheckable(True)
+            cue_toggle.setChecked(self.cue_notifications)
+            cue_toggle.toggled.connect(self.set_cue_notifications)
             self.menu.addAction("Open generated assets", lambda: self.asset_window.focus())
             self.menu.addAction("Open workflow images", lambda: self.show_workflow())
             self.menu.addAction("Open archive folder", lambda: self.open_path(history.root))
@@ -440,6 +556,7 @@ def run_gui(args, owner=None):
             from .moves_tree_ui import make_window
             self.workflow_window = make_window(self)
             self.popup = Popup(self)
+            self.face_popup = FacePopup(self)
             self.resize_timer = QTimer()
             self.resize_timer.setSingleShot(True)
             self.resize_timer.timeout.connect(self.window.render_preview)
@@ -460,8 +577,89 @@ def run_gui(args, owner=None):
         def notification_clicked(self):
             if self.last_notification == "asset":
                 self.asset_window.focus()
+            elif self.last_notification == "cue":
+                self.show_cues()
             else:
                 self.show_history()
+
+        def set_cue_notifications(self, enabled):
+            self.cue_notifications = enabled
+            self.settings.setValue("cueNotifications", enabled)
+            if not enabled:
+                self.face_popup.dismiss()
+
+        def append_cues(self, events):
+            for event in events:
+                item = QListWidgetItem(f"{event['producer']} · {event['kind']} · {event['subject']}")
+                item.setData(Qt.ItemDataRole.UserRole, event)
+                preview = cue_face_pixmap(event)
+                if not preview.isNull():
+                    item.setIcon(QIcon(preview))
+                self.cue_list.addItem(item)
+
+        def select_cue(self, item, _previous=None):
+            self.cue_preview.clear()
+            self.cue_preview.hide()
+            self.cue_copy_embedding.setEnabled(False)
+            if item is None:
+                self.cue_detail.clear()
+                return
+            event = item.data(Qt.ItemDataRole.UserRole)
+            preview = cue_face_pixmap(event)
+            if not preview.isNull():
+                self.cue_preview.setPixmap(preview.scaled(QSize(192, 192), Qt.AspectRatioMode.KeepAspectRatio,
+                                                         Qt.TransformationMode.SmoothTransformation))
+                self.cue_preview.show()
+            details = dict(event['details'])
+            # Binary fields are retained in SQLite, not dumped into the text widget.
+            for key in ("face_preview", "face_embedding"):
+                if isinstance(details.get(key), dict):
+                    details[key] = {k: v for k, v in details[key].items() if k != "data"}
+            self.cue_copy_embedding.setEnabled("face_embedding" in details)
+            when = datetime.fromtimestamp(event['received_ns'] / 1e9).strftime("%d %b %Y %H:%M:%S")
+            self.cue_detail.setPlainText(f"{when} · {event['evidence']} · {event['summary']}\n" +
+                                    json.dumps(details, ensure_ascii=False, indent=2))
+
+        def copy_cue_embedding(self):
+            item = self.cue_list.currentItem()
+            if item is None:
+                return
+            try:
+                embedding = item.data(Qt.ItemDataRole.UserRole)["details"]["face_embedding"]
+                vector = decode_face_embedding(embedding)
+                QApplication.clipboard().setText(json.dumps({"model": embedding["model"],
+                    "role": embedding["role"], "embedding": vector}, allow_nan=False))
+            except (KeyError, TypeError, ValueError):
+                return
+
+        def refresh_cues(self):
+            current = self.cue_list.currentItem()
+            selected = current.data(Qt.ItemDataRole.UserRole)["id"] if current else None
+            self.cue_list.clear()
+            self.append_cues(self.history.recent_cues(limit=100))
+            if self.cue_list.count():
+                row = next((i for i in range(self.cue_list.count())
+                            if self.cue_list.item(i).data(Qt.ItemDataRole.UserRole)["id"] == selected), 0)
+                self.cue_list.setCurrentRow(row)
+
+        def load_older_cues(self):
+            count = self.cue_list.count()
+            if not count:
+                return
+            last = self.cue_list.item(count - 1).data(Qt.ItemDataRole.UserRole)
+            older = self.history.recent_cues(before=last['id'], limit=100)
+            if older:
+                self.cue_follow = False
+                self.cue_list.clear()
+                self.append_cues(older)
+                self.cue_list.setCurrentRow(0)
+
+        def show_cues(self, *_):
+            self.cue_follow = True
+            self.refresh_cues()
+            self.cue_window.showNormal()
+            self.cue_window.raise_()
+            self.cue_window.activateWindow()
 
         def show_workflow(self, frame=None):
             self.workflow_window.focus_frame(frame)
@@ -483,6 +681,8 @@ def run_gui(args, owner=None):
             self.cursor = self.history.latest_id()
             self.asset_cursor = self.history.assets.latest_id()
             self.popup.dismiss()
+            if mode == "paused":
+                self.face_popup.dismiss()
 
         def show_history(self, frame_id=None):
             # QAction.triggered supplies a bool; that is not a database ID.
@@ -512,6 +712,7 @@ def run_gui(args, owner=None):
             if state.error_count != self.error_count:
                 self.error_count = state.error_count
                 if self.tray.isVisible() and state.last_error:
+                    self.last_notification = "bitmap"
                     self.tray.showMessage("VibeFlow", state.last_error, QSystemTrayIcon.MessageIcon.Warning, 5000)
             try:
                 if self.mode == "paused":
@@ -547,6 +748,31 @@ def run_gui(args, owner=None):
                             self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 5000)
                         else:
                             self.window.status.setText(message)
+                self.cue_cursor, cues, count = self.history.cues_since(self.cue_cursor, limit=1, prefer_face=True)
+                if count:
+                    if self.cue_window.isVisible() and self.cue_follow:
+                        self.refresh_cues()
+                    if (self.cue_pending is None or "face_preview" not in self.cue_pending["details"]
+                            or "face_preview" in cues[-1]["details"]):
+                        self.cue_pending = cues[-1]
+                    self.cue_pending_count += count
+                if self.mode == "paused" or not self.cue_notifications:
+                    self.cue_pending = None
+                    self.cue_pending_count = 0
+                elif self.cue_pending and time.monotonic() - self.cue_last_popup >= 2 and self.tray.isVisible():
+                    cue, count = self.cue_pending, self.cue_pending_count
+                    self.cue_pending = None
+                    self.cue_pending_count = 0
+                    self.cue_last_popup = time.monotonic()
+                    suffix = f" (+{count - 1} more)" if count > 1 else ""
+                    self.last_notification = "cue"
+                    preview = cue_face_pixmap(cue)
+                    if not preview.isNull():
+                        self.face_popup.present(cue, preview, count)
+                    else:
+                        self.tray.showMessage(f"{cue['producer']} · CUE{suffix}",
+                                              cue['summary'][:180] + " · " + cue['subject'][:100],
+                                              QSystemTrayIcon.MessageIcon.Information, 4000)
             except Exception as exc:
                 self.window.status.setText(f"History unavailable ({type(exc).__name__})")
 
@@ -560,9 +786,11 @@ def run_gui(args, owner=None):
             self.poll_timer.stop()
             self.show_timer.stop()
             self.popup.dismiss()
+            self.face_popup.dismiss()
             self.loader.close()
             self.workflow_window.shutdown()
             self.asset_window.hide()
+            self.cue_window.close()
             self.tray.hide()
             if not self.receiver.close():
                 logging.warning("Receiver did not stop before shutdown deadline")
@@ -598,11 +826,24 @@ def run_gui(args, owner=None):
         if args.smoke_test:
             def smoke():
                 frames = history.recent(limit=1)
+                discoveries = history.recent_cues(limit=1)
+                if discoveries:
+                    controller.show_cues()
+                    face = cue_face_pixmap(discoveries[0])
+                    if not face.isNull():
+                        controller.face_popup.present(discoveries[0], face)
                 if frames:
                     controller.show_history(frames[0].id)
                     controller.popup.show_frame(frames[0])
                 def check():
-                    if frames and (controller.popup.frame_id != frames[0].id or
+                    if discoveries and (controller.cue_list.count() == 0 or
+                                        controller.cue_list.item(0).data(Qt.ItemDataRole.UserRole)["id"] != discoveries[0]["id"]):
+                        app.exit(3)
+                    elif discoveries and "face_preview" in discoveries[0]["details"] and (
+                            controller.cue_preview.pixmap().isNull() or controller.face_popup.preview.pixmap().isNull()
+                            or ("face_embedding" in discoveries[0]["details"] and not controller.cue_copy_embedding.isEnabled())):
+                        app.exit(4)
+                    elif frames and (controller.popup.frame_id != frames[0].id or
                                    controller.popup.preview.pixmap() is None or
                                    controller.popup.preview.pixmap().isNull()):
                         app.exit(2)

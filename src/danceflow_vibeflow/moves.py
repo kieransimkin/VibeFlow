@@ -31,6 +31,7 @@ ACK_TIMEOUT = 5
 MAX_SUBSCRIBERS = 8
 ASSET_GROUP = "assets"
 ASSET_EVENT = "asset"
+CUE_GROUP = "cue"
 _PRODUCER = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,31}\Z")
 _job: ContextVar[tuple[str, str] | None] = ContextVar("rastermoves_bitmap_job", default=None)
 _workflow: ContextVar[dict | None] = ContextVar("rastermoves_workflow", default=None)
@@ -169,6 +170,7 @@ class MovesService:
         self.ready = threading.Event()
         self.interested = threading.Event()
         self.asset_interested = threading.Event()
+        self.cue_interested = threading.Event()
         self.lock = threading.Lock()
         self.sequence = 0
         self.error = None
@@ -201,6 +203,7 @@ class MovesService:
         finally:
             self.interested.clear()
             self.asset_interested.clear()
+            self.cue_interested.clear()
             self.ready.set()
             pending = asyncio.all_tasks(loop)
             for task in pending:
@@ -219,6 +222,7 @@ class MovesService:
                                         max_http_buffer_size=16384)
         self.subscribers = set()
         self.asset_subscribers = set()
+        self.cue_subscribers = set()
 
         @self.sio.event
         async def connect(sid, environ, auth):
@@ -228,7 +232,7 @@ class MovesService:
 
         @self.sio.event
         async def subscribe(sid, group):
-            if group not in (GROUP, ASSET_GROUP):
+            if group not in (GROUP, ASSET_GROUP, CUE_GROUP):
                 return {"ok": False, "error": "unknown group"}
             members, interested = self._group(group)
             if sid not in members and len(members) >= MAX_SUBSCRIBERS:
@@ -240,7 +244,7 @@ class MovesService:
 
         @self.sio.event
         async def unsubscribe(sid, group):
-            if group not in (GROUP, ASSET_GROUP):
+            if group not in (GROUP, ASSET_GROUP, CUE_GROUP):
                 return {"ok": False}
             await self.sio.leave_room(sid, group)
             members, interested = self._group(group)
@@ -277,7 +281,7 @@ class MovesService:
             record = {"schema": SCHEMA, "pid": self.pid, "instance_id": self.instance_id,
                       "endpoint": self.path, "transport": "named-pipe" if os.name == "nt" else "unix",
                       "token": self.token, "started_ns": time.time_ns(),
-                      "producer": self.producer, "capabilities": [GROUP, ASSET_GROUP]}
+                      "producer": self.producer, "capabilities": [GROUP, ASSET_GROUP, CUE_GROUP]}
             fd, scratch = allocate_file(self.directory, prefix=".producer-", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -292,6 +296,7 @@ class MovesService:
         finally:
             self.interested.clear()
             self.asset_interested.clear()
+            self.cue_interested.clear()
             if published:
                 self.descriptor.unlink(missing_ok=True)
             try:
@@ -304,11 +309,14 @@ class MovesService:
                         Path(self.path).unlink(missing_ok=True)
 
     def _group(self, group):
-        return ((self.asset_subscribers, self.asset_interested) if group == ASSET_GROUP
-                else (self.subscribers, self.interested))
+        if group == ASSET_GROUP:
+            return self.asset_subscribers, self.asset_interested
+        if group == CUE_GROUP:
+            return self.cue_subscribers, self.cue_interested
+        return self.subscribers, self.interested
 
     def _forget(self, sid):
-        for group in (GROUP, ASSET_GROUP):
+        for group in (GROUP, ASSET_GROUP, CUE_GROUP):
             members, interested = self._group(group)
             members.discard(sid)
             if not members:
@@ -388,6 +396,40 @@ class MovesService:
                     future.cancel()
                 log.warning("RasterMoves bitmap publication failed (%s)", type(exc).__name__)
 
+    async def _send_cue(self, metadata):
+        async def send_one(sid):
+            try:
+                ack = await self.sio.call(CUE_GROUP, metadata, to=sid, timeout=ACK_TIMEOUT)
+                if not isinstance(ack, dict) or ack.get("ok") is not True:
+                    log.warning("CUE not acknowledged by subscriber")
+            except Exception:
+                self._forget(sid)
+                await self.sio.disconnect(sid)
+        await asyncio.gather(*(send_one(sid) for sid in tuple(self.cue_subscribers)), return_exceptions=True)
+
+    def publish_cue(self, content):
+        """Send validated discovery data; called by the bounded CUE dispatcher."""
+        if (not self.cue_interested.is_set() or self.closed or os.getpid() != self.pid
+                or threading.current_thread() is self.thread):
+            return
+        if content["producer"] != self.producer:
+            raise ValueError("Mismatched CUE producer")
+        with self.lock:  # serialize with bitmap sends on the shared Socket.IO connection
+            if not self.cue_interested.is_set() or self.closed:
+                return
+            self.sequence += 1
+            metadata = {**content, "schema": SCHEMA, "pid": self.pid,
+                        "instance_id": self.instance_id, "sequence": self.sequence,
+                        "timestamp_ns": time.time_ns()}
+            future = None
+            try:
+                future = asyncio.run_coroutine_threadsafe(self._send_cue(metadata), self.loop)
+                future.result(timeout=ACK_TIMEOUT + 3)
+            except Exception as exc:
+                if future is not None:
+                    future.cancel()
+                log.warning("CUE publication failed (%s)", type(exc).__name__)
+
     def close(self):
         if os.getpid() != self.pid:
             return
@@ -396,6 +438,7 @@ class MovesService:
             self.tray_monitor.close()
         self.interested.clear()
         self.asset_interested.clear()
+        self.cue_interested.clear()
         if self.loop is not None and not self.loop.is_closed() and self.stop is not None:
             try:
                 self.loop.call_soon_threadsafe(self.stop.set)
@@ -431,7 +474,6 @@ def ensure_service(*, producer="RasterMoves") -> MovesService | None:
                 _service = service
             else:
                 _named_services[producer] = service
-            atexit.register(service.close)
             # All producers still use the same account-wide tray election.
             if os.environ.get("VIBEFLOW_AUTOSTART") != "0" and os.environ.get("RASTERMOVES_TRAY_AUTOSTART") != "0":
                 try:
@@ -521,6 +563,16 @@ def publish_file(path, *, producer="RasterMoves", kind="file", stage="final", na
 def publish_bytes(data, *, name, producer="RasterMoves", kind="data", stage="final", media_type=None):
     service = current_service(producer)
     return bool(service and service.publish_bytes(data, name=name, kind=kind, stage=stage, media_type=media_type))
+
+
+def _close_services():
+    # At interpreter exit, CUE's later-registered bounded drain runs first.
+    services = tuple(_named_services.values()) + ((_service,) if _service is not None else ())
+    for service in services:
+        service.close()
+
+
+atexit.register(_close_services)
 
 
 def _after_fork():

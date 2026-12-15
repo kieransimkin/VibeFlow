@@ -2,6 +2,8 @@
 
 ## 0.2.0
 
+- Add authenticated local CUE discovery events, a bounded asynchronous publisher, separate durable metadata history and coalesced desktop notifications. Face CUEs include bounded cropped JPEG previews and complete finite embeddings or cluster centroids, with preview history and face popups. Existing bitmap and asset channels remain compatible.
+
 - Discover independent named producer sockets while retaining legacy RasterMoves discovery.
 - Transfer arbitrary generated file and in-memory assets in acknowledged chunks; validate length and SHA-256 before committing.
 - Add private generated-asset history, notifications and producer/frame identity.

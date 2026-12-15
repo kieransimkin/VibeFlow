@@ -17,6 +17,7 @@ from typing import Callable
 
 from .moves import ASSET_EVENT, ASSET_GROUP, GROUP, SCHEMA, _private_directory, discover
 from .asset_stream import AssetArchive, AssetReceiver
+from .cues import GROUP as CUE_GROUP, validated_cue
 from .moves_workflow import ROLES, checked_workflow
 from .temporary import allocate_file
 
@@ -152,6 +153,10 @@ class History:
                 instance_id TEXT NOT NULL, sequence INTEGER NOT NULL,
                 stage TEXT NOT NULL, metadata TEXT NOT NULL, relative_path TEXT NOT NULL,
                 size_bytes INTEGER NOT NULL, UNIQUE(instance_id, sequence))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS cues (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, received_ns INTEGER NOT NULL,
+                instance_id TEXT NOT NULL, sequence INTEGER NOT NULL, metadata TEXT NOT NULL,
+                UNIQUE(instance_id, sequence))""")
             db.execute("CREATE INDEX IF NOT EXISTS workflow_lookup ON frames("
                        "json_extract(metadata, '$.workflow.id'), id)")
             db.execute("CREATE INDEX IF NOT EXISTS workflow_node_lookup ON frames("
@@ -204,6 +209,42 @@ class History:
                                  (received, instance, sequence, clean["stage"], json.dumps(clean),
                                   relative, len(payload)))
                 return Frame(row.lastrowid, received, clean, path, len(payload))
+
+    def put_cue(self, record, event):
+        clean = validated_cue(record, event)
+        with self._lock, self._connection() as db:
+            db.execute("INSERT OR IGNORE INTO cues(received_ns,instance_id,sequence,metadata) VALUES (?,?,?,?)",
+                       (time.time_ns(), clean["instance_id"], clean["sequence"], json.dumps(clean)))
+
+    def latest_cue_id(self):
+        with self._connection() as db:
+            return db.execute("SELECT COALESCE(MAX(id),0) FROM cues").fetchone()[0]
+
+    def recent_cues(self, *, before=None, limit=100):
+        limit = max(1, min(int(limit), 500))
+        where, args = (" WHERE id < ?", (before,)) if before is not None else ("", ())
+        with self._connection() as db:
+            rows = db.execute("SELECT id,received_ns,metadata FROM cues" + where +
+                              " ORDER BY id DESC LIMIT ?", (*args, limit)).fetchall()
+        return [{"id": row[0], "received_ns": row[1], **json.loads(row[2])} for row in rows]
+
+    def cues_since(self, cursor, *, limit=20, prefer_face=False):
+        limit = max(1, min(int(limit), 500))
+        with self._connection() as db:
+            db.execute("BEGIN")
+            high = max(cursor, db.execute("SELECT COALESCE(MAX(id),0) FROM cues").fetchone()[0])
+            count = db.execute("SELECT COUNT(*) FROM cues WHERE id>? AND id<=?", (cursor, high)).fetchone()[0]
+            rows = db.execute("SELECT id,received_ns,metadata FROM cues WHERE id>? AND id<=? ORDER BY id DESC LIMIT ?",
+                              (cursor, high, limit)).fetchall()
+            if prefer_face:
+                face = db.execute("SELECT id,received_ns,metadata FROM cues WHERE id>? AND id<=? "
+                                  "AND json_extract(metadata,'$.kind') IN ('face.detected','face.cluster') "
+                                  "AND json_type(metadata,'$.details.face_preview')='object' ORDER BY id DESC LIMIT 1",
+                                  (cursor, high)).fetchone()
+                if face is not None and all(row[0] != face[0] for row in rows):
+                    # Preserve a visible face rather than burying it in a scan burst.
+                    rows = sorted([*rows[:max(0, limit-1)], face], key=lambda row: row[0], reverse=True)
+        return high, [{"id": row[0], "received_ns": row[1], **json.loads(row[2])} for row in reversed(rows)], count
 
     def recent(self, *, before=None, limit=100, final_only=False) -> list[Frame]:
         """Newest first, keyset pagination (bounded even with years of history)."""
@@ -334,6 +375,16 @@ async def watch_instance(record, history: History, on_connection: Callable, on_e
                 on_error(f"PID {record['pid']}: asset not saved ({type(exc).__name__})")
                 return {"ok": False}
 
+        @sio.on(CUE_GROUP)
+        async def receive_cue(event):
+            try:
+                async with ingest_lock:
+                    await asyncio.to_thread(history.put_cue, record, event)
+                return {"ok": True}
+            except Exception as exc:
+                on_error(f"PID {record['pid']}: CUE not saved ({type(exc).__name__})")
+                return {"ok": False}
+
         try:
             await asyncio.wait_for(sio.connect("http://localhost", transports=["websocket"],
                                                auth={"token": record["token"]}), timeout=8)
@@ -346,6 +397,11 @@ async def watch_instance(record, history: History, on_connection: Callable, on_e
                 if (not isinstance(reply, dict) or not reply.get("ok") or reply.get("schema") != SCHEMA
                         or reply.get("instance_id") != record["instance_id"]):
                     raise ValueError("Asset subscription was not confirmed")
+            if CUE_GROUP in record.get("capabilities", []):
+                reply = await sio.call("subscribe", CUE_GROUP, timeout=5)
+                if (not isinstance(reply, dict) or not reply.get("ok") or reply.get("schema") != SCHEMA
+                        or reply.get("instance_id") != record["instance_id"]):
+                    raise ValueError("CUE subscription was not confirmed")
             on_connection(record, True)
             announced = True
             await lost.wait()
