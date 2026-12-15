@@ -1,7 +1,7 @@
 # Live bitmap pub/sub (`moves`)
 
 VibeFlow provides one Socket.IO 5 (Socket.IO protocol v5 / Engine.IO v4)
-server per process, not per model or job. The CLI and desktop start it at entry;
+server per producer name and process, not per model or job. The CLI and desktop start it at entry;
 Python callers start it on their first bitmap-producing operation. It listens
 only on local IPC, never on a TCP port. A failure to start is logged and does
 not prevent image processing. Set `RASTERMOVES_MOVES=0` before starting the
@@ -23,6 +23,11 @@ tokens or forward the IPC endpoint over the network. A normal process exit
 removes its descriptor and POSIX socket. A killed process can leave a stale
 descriptor; clients should attempt connection and verify the instance ID,
 not assume a matching PID identifies the same process.
+
+Named producers use `<producer>-<PID>.json` and `<producer>-<PID>.sock`
+in the same registry (Windows named pipe: `\\.\pipe\<producer>-<PID>`).
+The optional descriptor fields `producer` and `capabilities` identify the
+producer and its supported groups. See [general asset transport](ASSETS.md).
 
 ## Connect
 

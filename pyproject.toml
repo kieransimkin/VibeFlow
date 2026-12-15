@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "danceflow-vibeflow"
-version = "0.1.0"
-description = "VibeFlow: live workflow bitmap monitoring, image trees and desktop notifications for DanceFlow"
+version = "0.2.0"
+description = "VibeFlow: live workflow asset and bitmap monitoring, image trees and desktop notifications for DanceFlow"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "GPL-3.0-only"}

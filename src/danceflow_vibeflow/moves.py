@@ -14,6 +14,7 @@ from io import BytesIO
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import secrets
 import stat
@@ -28,11 +29,16 @@ GROUP = "moves"
 SCHEMA = 1
 ACK_TIMEOUT = 5
 MAX_SUBSCRIBERS = 8
+ASSET_GROUP = "assets"
+ASSET_EVENT = "asset"
+_PRODUCER = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,31}\Z")
 _job: ContextVar[tuple[str, str] | None] = ContextVar("rastermoves_bitmap_job", default=None)
 _workflow: ContextVar[dict | None] = ContextVar("rastermoves_workflow", default=None)
 _guard = threading.RLock()
 _service = None
 _failed = False
+_named_services = {}
+_named_failed = set()
 
 
 def registry_dir() -> Path:
@@ -43,12 +49,24 @@ def registry_dir() -> Path:
     return Path("/tmp") / f"rastermoves-{os.getuid()}"
 
 
-def endpoint(pid: int, directory: Path | None = None) -> str:
+def producer_name(value: str) -> str:
+    if not isinstance(value, str) or not _PRODUCER.fullmatch(value):
+        raise ValueError("Invalid producer name")
+    return value
+
+
+def descriptor_stem(pid: int, producer: str = "RasterMoves") -> str:
     if type(pid) is not int or pid <= 0:
         raise ValueError("Expected a positive process ID")
+    producer_name(producer)
+    return str(pid) if producer == "RasterMoves" else f"{producer}-{pid}"
+
+
+def endpoint(pid: int, directory: Path | None = None, *, producer: str = "RasterMoves") -> str:
+    stem = descriptor_stem(pid, producer)
     if os.name == "nt":
-        return rf"\\.\pipe\RasterMoves-{pid}"
-    return str((directory or registry_dir()) / f"{pid}.sock")
+        return rf"\\.\pipe\{producer}-{pid}"
+    return str((directory or registry_dir()) / f"{stem}.sock")
 
 
 def _private_directory(directory: Path) -> None:
@@ -78,9 +96,10 @@ def discover(directory: Path | None = None) -> list[dict]:
             if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
                 continue
             item = json.loads(path.read_text(encoding="utf-8"))
-            pid = int(path.stem)
-            if (item["schema"] == SCHEMA and item["pid"] == pid and
-                    item["endpoint"] == endpoint(pid, directory) and
+            pid = item["pid"]
+            producer = producer_name(item.get("producer", "RasterMoves"))
+            if (item["schema"] == SCHEMA and path.stem == descriptor_stem(pid, producer) and
+                    item["endpoint"] == endpoint(pid, directory, producer=producer) and
                     item["transport"] == ("named-pipe" if os.name == "nt" else "unix") and
                     isinstance(item["instance_id"], str) and bool(item["instance_id"]) and
                     isinstance(item["token"], str) and item["token"].isascii() and len(item["token"]) >= 32):
@@ -139,15 +158,17 @@ class MovesService:
     All image producers serialize through a lock. Healthy subscribers receive
     each frame in order; non-acknowledging subscribers are disconnected.
     """
-    def __init__(self, directory: Path | None = None):
+    def __init__(self, directory: Path | None = None, *, producer="RasterMoves"):
+        self.producer = producer_name(producer)
         self.pid = os.getpid()
         self.instance_id = uuid.uuid4().hex
         self.directory = directory or registry_dir()
-        self.path = endpoint(self.pid, self.directory)
-        self.descriptor = self.directory / f"{self.pid}.json"
+        self.path = endpoint(self.pid, self.directory, producer=self.producer)
+        self.descriptor = self.directory / f"{descriptor_stem(self.pid, self.producer)}.json"
         self.token = secrets.token_urlsafe(32)
         self.ready = threading.Event()
         self.interested = threading.Event()
+        self.asset_interested = threading.Event()
         self.lock = threading.Lock()
         self.sequence = 0
         self.error = None
@@ -179,6 +200,7 @@ class MovesService:
                 log.warning("RasterMoves IPC stopped (%s)", type(exc).__name__)
         finally:
             self.interested.clear()
+            self.asset_interested.clear()
             self.ready.set()
             pending = asyncio.all_tasks(loop)
             for task in pending:
@@ -196,6 +218,7 @@ class MovesService:
         self.sio = socketio.AsyncServer(async_mode="aiohttp", transports=["websocket"],
                                         max_http_buffer_size=16384)
         self.subscribers = set()
+        self.asset_subscribers = set()
 
         @self.sio.event
         async def connect(sid, environ, auth):
@@ -205,21 +228,25 @@ class MovesService:
 
         @self.sio.event
         async def subscribe(sid, group):
-            if group != GROUP:
+            if group not in (GROUP, ASSET_GROUP):
                 return {"ok": False, "error": "unknown group"}
-            if sid not in self.subscribers and len(self.subscribers) >= MAX_SUBSCRIBERS:
+            members, interested = self._group(group)
+            if sid not in members and len(members) >= MAX_SUBSCRIBERS:
                 return {"ok": False, "error": "subscriber limit"}
-            await self.sio.enter_room(sid, GROUP)
-            self.subscribers.add(sid)
-            self.interested.set()
+            await self.sio.enter_room(sid, group)
+            members.add(sid)
+            interested.set()
             return {"ok": True, "schema": SCHEMA, "instance_id": self.instance_id}
 
         @self.sio.event
         async def unsubscribe(sid, group):
-            if group != GROUP:
+            if group not in (GROUP, ASSET_GROUP):
                 return {"ok": False}
-            await self.sio.leave_room(sid, GROUP)
-            self._forget(sid)
+            await self.sio.leave_room(sid, group)
+            members, interested = self._group(group)
+            members.discard(sid)
+            if not members:
+                interested.clear()
             return {"ok": True}
 
         @self.sio.event
@@ -249,7 +276,8 @@ class MovesService:
                 os.chmod(self.path, 0o600)
             record = {"schema": SCHEMA, "pid": self.pid, "instance_id": self.instance_id,
                       "endpoint": self.path, "transport": "named-pipe" if os.name == "nt" else "unix",
-                      "token": self.token, "started_ns": time.time_ns()}
+                      "token": self.token, "started_ns": time.time_ns(),
+                      "producer": self.producer, "capabilities": [GROUP, ASSET_GROUP]}
             fd, scratch = allocate_file(self.directory, prefix=".producer-", suffix=".tmp")
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -263,6 +291,7 @@ class MovesService:
                 await self.stop.wait()
         finally:
             self.interested.clear()
+            self.asset_interested.clear()
             if published:
                 self.descriptor.unlink(missing_ok=True)
             try:
@@ -274,10 +303,49 @@ class MovesService:
                     if bound and os.name != "nt":
                         Path(self.path).unlink(missing_ok=True)
 
+    def _group(self, group):
+        return ((self.asset_subscribers, self.asset_interested) if group == ASSET_GROUP
+                else (self.subscribers, self.interested))
+
     def _forget(self, sid):
-        self.subscribers.discard(sid)
-        if not self.subscribers:
-            self.interested.clear()
+        for group in (GROUP, ASSET_GROUP):
+            members, interested = self._group(group)
+            members.discard(sid)
+            if not members:
+                interested.clear()
+
+    async def asset_peers(self):
+        return tuple(self.asset_subscribers)
+
+    async def send_asset(self, peers, metadata, payload):
+        # The membership snapshot is fixed for the whole transfer. A late
+        # subscriber must never receive a suffix without its begin envelope.
+        async def send_one(sid):
+            if sid not in self.asset_subscribers:
+                return None
+            try:
+                ack = await self.sio.call(ASSET_EVENT, (metadata, payload), to=sid, timeout=ACK_TIMEOUT)
+                if isinstance(ack, dict) and ack.get("ok") is True:
+                    return sid
+            except Exception:
+                pass
+            self._forget(sid)
+            try:
+                await self.sio.disconnect(sid)
+            except Exception:
+                pass
+            return None
+        return tuple(sid for sid in await asyncio.gather(*(send_one(s) for s in peers)) if sid is not None)
+
+    def publish_file(self, path, *, kind="file", stage="final", name=None):
+        """Transfer a completed file in bounded acknowledged binary chunks."""
+        from .asset_stream import publish_file
+        return publish_file(self, path, kind=kind, stage=stage, name=name)
+
+    def publish_bytes(self, data, *, name, kind="data", stage="final", media_type=None):
+        """Publish an already-generated in-memory binary asset."""
+        from .asset_stream import publish_bytes
+        return publish_bytes(self, data, name=name, kind=kind, stage=stage, media_type=media_type)
 
     async def _send(self, metadata, payload):
         async def send_one(sid):
@@ -308,6 +376,7 @@ class MovesService:
                     fields = {**fields, "workflow": workflow}
                 metadata = {**fields, "schema": SCHEMA, "pid": self.pid, "instance_id": self.instance_id,
                             "job_id": job_id, "operation": operation, "sequence": self.sequence,
+                            "producer": self.producer,
                             "timestamp_ns": time.time_ns(), "stage": stage, "encoding": "png",
                             "width": width, "height": height, "mode": mode}
                 metadata.setdefault("canvas", [width, height])
@@ -326,6 +395,7 @@ class MovesService:
         if self.tray_monitor is not None:
             self.tray_monitor.close()
         self.interested.clear()
+        self.asset_interested.clear()
         if self.loop is not None and not self.loop.is_closed() and self.stop is not None:
             try:
                 self.loop.call_soon_threadsafe(self.stop.set)
@@ -335,37 +405,59 @@ class MovesService:
             self.thread.join(timeout=4)
 
 
-def ensure_service() -> MovesService | None:
-    """Start on CLI/GUI entry or first library image operation, once per PID."""
+def ensure_service(*, producer="RasterMoves") -> MovesService | None:
+    """One independently discoverable endpoint per producer name and PID.
+
+    Legacy RasterMoves callers still use the original singleton and endpoint.
+    FrameRudiments can share a Python process and workflow context without
+    sharing its socket, sequence counter or producer identity.
+    """
     global _service, _failed
-    if os.environ.get("VIBEFLOW_MOVES") == "0" or os.environ.get("RASTERMOVES_MOVES") == "0":
+    producer = producer_name(producer)
+    legacy = producer == "RasterMoves"
+    if os.environ.get("VIBEFLOW_MOVES") == "0" or (legacy and os.environ.get("RASTERMOVES_MOVES") == "0"):
+        return None
+    if producer == "FrameRudiments" and os.environ.get("FRAMERUDIMENTS_ASSETS") == "0":
         return None
     with _guard:
-        if _service is not None:
-            return _service
-        if _failed:
+        existing = _service if legacy else _named_services.get(producer)
+        if existing is not None:
+            return existing
+        if (_failed if legacy else producer in _named_failed):
             return None
         try:
-            _service = MovesService().start()
-            atexit.register(_service.close)
+            service = (MovesService() if legacy else MovesService(producer=producer)).start()
+            if legacy:
+                _service = service
+            else:
+                _named_services[producer] = service
+            atexit.register(service.close)
+            # All producers still use the same account-wide tray election.
             if os.environ.get("VIBEFLOW_AUTOSTART") != "0" and os.environ.get("RASTERMOVES_TRAY_AUTOSTART") != "0":
                 try:
                     from .moves_supervisor import TrayMonitor
-                    _service.tray_monitor = TrayMonitor(_service.directory).start()
+                    service.tray_monitor = TrayMonitor(service.directory).start()
                 except Exception as exc:
-                    log.warning("Tray supervision unavailable (%s); bitmap processing continues", type(exc).__name__)
+                    log.warning("Tray supervision unavailable (%s); production continues", type(exc).__name__)
+            return service
         except Exception as exc:
-            _failed = True
-            log.warning("RasterMoves IPC unavailable (%s); image processing continues", type(exc).__name__)
-        return _service
+            if legacy:
+                _failed = True
+            else:
+                _named_failed.add(producer)
+            log.warning("%s IPC unavailable (%s); production continues", producer, type(exc).__name__)
+            return None
 
 
-def bitmap_job(operation: str):
+def bitmap_job(operation: str, *, producer="RasterMoves"):
     """Nested bitmap operations share a job ID; GUI worker threads do not."""
     def decorate(function):
         @wraps(function)
         def wrapped(*args, **kwargs):
-            ensure_service()
+            if producer == "RasterMoves":
+                ensure_service()
+            else:
+                ensure_service(producer=producer)
             if _job.get() is not None:
                 return function(*args, **kwargs)
             token = _job.set((uuid.uuid4().hex, operation))
@@ -379,7 +471,7 @@ def bitmap_job(operation: str):
 
 @contextmanager
 def workflow_scope(workflow_id, node_id, *, label, title, kind="image", parents=(),
-                   zoom=None, world_xywh=None):
+                   zoom=None, world_xywh=None, producer="RasterMoves"):
     """Attach a logical image node to every nested RasterMoves operation.
 
     Each nested bitmap job retains its independent job/pass ID. Direct workflow
@@ -392,7 +484,10 @@ def workflow_scope(workflow_id, node_id, *, label, title, kind="image", parents=
                                  world_xywh=world_xywh))
     if info is None:
         raise ValueError("Invalid RasterMoves workflow registration")
-    ensure_service()
+    if producer == "RasterMoves":
+        ensure_service()
+    else:
+        ensure_service(producer=producer)
     token = _workflow.set(info)
     try:
         yield
@@ -400,24 +495,41 @@ def workflow_scope(workflow_id, node_id, *, label, title, kind="image", parents=
         _workflow.reset(token)
 
 
-def has_subscribers() -> bool:
-    """True when a live client wants bitmap data (a hint, not a delivery guarantee)."""
-    service = _service
-    return bool(service is not None and service.interested.is_set() and not service.closed)
+def current_service(producer="RasterMoves"):
+    return _service if producer == "RasterMoves" else _named_services.get(producer)
 
 
-def publish_bitmap(bitmap, stage: str, **fields):
+def has_subscribers(*, producer="RasterMoves", assets=False) -> bool:
+    """True when a live client wants this channel (not a delivery guarantee)."""
+    service = current_service(producer)
+    return bool(service is not None and not service.closed and
+                (service.asset_interested if assets else service.interested).is_set())
+
+
+def publish_bitmap(bitmap, stage: str, *, producer="RasterMoves", **fields):
     # A no-subscriber hot path does not encode, copy or synchronize a GPU.
-    service = _service
+    service = current_service(producer)
     if service is not None:
         service.publish(bitmap, stage, **fields)
 
 
+def publish_file(path, *, producer="RasterMoves", kind="file", stage="final", name=None):
+    service = current_service(producer)
+    return bool(service and service.publish_file(path, kind=kind, stage=stage, name=name))
+
+
+def publish_bytes(data, *, name, producer="RasterMoves", kind="data", stage="final", media_type=None):
+    service = current_service(producer)
+    return bool(service and service.publish_bytes(data, name=name, kind=kind, stage=stage, media_type=media_type))
+
+
 def _after_fork():
-    global _guard, _service, _failed
+    global _guard, _service, _failed, _named_services, _named_failed
     _guard = threading.RLock()
     _service = None
     _failed = False
+    _named_services = {}
+    _named_failed = set()
     _job.set(None)
     _workflow.set(None)
 

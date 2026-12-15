@@ -2,17 +2,20 @@
 
 An independent desktop companion for the [local `moves` bitmap protocol](MOVES.md).
 It does not load models, call a GPU, expose a TCP listener or upload images.
-The tray discovers every running RasterMoves process under the current account,
+The tray discovers every running compatible RasterMoves and FrameRudiments producer under the current account,
 connects to its native Windows named pipe or Unix-domain socket with Socket.IO,
 and authenticates and subscribes automatically. It works across unrelated jobs
 and projects, not just instances launched from the tray.
+
+The **Open generated assets** window displays arbitrary file attachments,
+with producer/job identity and checksums. See [asset transport](ASSETS.md).
 
 ## Install and run
 
 Install the independent VibeFlow package:
 
 ```sh
-python -m pip install danceflow-vibeflow==0.1.0
+python -m pip install danceflow-vibeflow==0.2.0
 vibeflow
 ```
 

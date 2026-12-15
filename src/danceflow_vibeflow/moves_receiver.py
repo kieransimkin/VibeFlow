@@ -15,7 +15,8 @@ import threading
 import time
 from typing import Callable
 
-from .moves import GROUP, SCHEMA, _private_directory, discover
+from .moves import ASSET_EVENT, ASSET_GROUP, GROUP, SCHEMA, _private_directory, discover
+from .asset_stream import AssetArchive, AssetReceiver
 from .moves_workflow import ROLES, checked_workflow
 from .temporary import allocate_file
 
@@ -79,11 +80,15 @@ def validated_event(record, metadata, payload) -> dict:
         if not isinstance(value, str) or not value or len(value) > 512:
             raise ValueError("Invalid event label")
         clean[key] = value
+    # Old descriptors did not name their producer.
+    clean["producer"] = record.get("producer", "RasterMoves")
+    if metadata.get("producer", clean["producer"]) != clean["producer"]:
+        raise ValueError("Mismatched bitmap producer")
     for key in ("pass_id", "phase", "stream", "model_id", "backend"):
         value = metadata.get(key)
         if isinstance(value, str) and len(value) <= 512:
             clean[key] = value
-    for key in ("attempt", "tile_index", "tile_count"):
+    for key in ("attempt", "tile_index", "tile_count", "frame_index"):
         value = metadata.get(key)
         if type(value) is int and 0 <= value < 2**63:
             clean[key] = value
@@ -133,6 +138,7 @@ class History:
     def __init__(self, root: Path):
         self.root = Path(root).expanduser().absolute()
         _private_directory(self.root)
+        self.assets = AssetArchive(self.root)
         self.images = self.root / "images"
         _private_directory(self.images)
         self.db = self.root / "history.sqlite3"
@@ -298,6 +304,7 @@ async def watch_instance(record, history: History, on_connection: Callable, on_e
         lost = asyncio.Event()
         announced = False
         ingest_lock = asyncio.Lock()
+        asset_receiver = AssetReceiver(history.assets, record)
 
         @sio.event
         async def disconnect(*_):
@@ -317,6 +324,16 @@ async def watch_instance(record, history: History, on_connection: Callable, on_e
                 log.warning("Bitmap archive failed for PID %s (%s)", record["pid"], type(exc).__name__)
                 return {"ok": False}
 
+        @sio.on(ASSET_EVENT)
+        async def receive_asset(metadata, payload):
+            try:
+                async with ingest_lock:
+                    await asyncio.to_thread(asset_receiver.receive, metadata, payload)
+                return {"ok": True}
+            except Exception as exc:
+                on_error(f"PID {record['pid']}: asset not saved ({type(exc).__name__})")
+                return {"ok": False}
+
         try:
             await asyncio.wait_for(sio.connect("http://localhost", transports=["websocket"],
                                                auth={"token": record["token"]}), timeout=8)
@@ -324,10 +341,16 @@ async def watch_instance(record, history: History, on_connection: Callable, on_e
             if (not isinstance(reply, dict) or not reply.get("ok") or reply.get("schema") != SCHEMA
                     or reply.get("instance_id") != record["instance_id"]):
                 raise ValueError("Subscription was not confirmed")
+            if ASSET_GROUP in record.get("capabilities", []):
+                reply = await sio.call("subscribe", ASSET_GROUP, timeout=5)
+                if (not isinstance(reply, dict) or not reply.get("ok") or reply.get("schema") != SCHEMA
+                        or reply.get("instance_id") != record["instance_id"]):
+                    raise ValueError("Asset subscription was not confirmed")
             on_connection(record, True)
             announced = True
             await lost.wait()
         finally:
+            await asyncio.to_thread(asset_receiver.close)
             if announced:
                 on_connection(record, False)
             if sio.connected:

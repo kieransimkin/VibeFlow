@@ -13,6 +13,7 @@ import sys
 from . import __version__
 from .moves_receiver import Frame, History, Receiver, history_directory
 from .moves_composite import Tree, compose, group_key
+from .asset_ui import describe_asset, make_asset_window
 
 
 def describe(frame: Frame) -> str:
@@ -21,7 +22,7 @@ def describe(frame: Frame) -> str:
     if "tile_index" in m and "tile_count" in m:
         stage += f" {m['tile_index']}/{m['tile_count']}"
     title = m.get("workflow", {}).get("title")
-    return (f"{title} · " if title else "") + f"{stage} · {m['width']} × {m['height']} · PID {m['pid']}"
+    return (f"{title} · " if title else "") + f"{stage} · {m['width']} × {m['height']} · {m.get('producer', 'RasterMoves')} PID {m['pid']}"
 
 
 def details(frame: Frame) -> str:
@@ -260,6 +261,9 @@ def run_gui(args, owner=None):
             latest = QPushButton("Latest")
             latest.clicked.connect(lambda: self.refresh())
             controls.addWidget(latest)
+            assets = QPushButton("Generated assets")
+            assets.clicked.connect(lambda: owner.asset_window.focus())
+            controls.addWidget(assets)
             folder = QPushButton("Open archive folder")
             folder.clicked.connect(lambda: owner.open_path(owner.history.images))
             controls.addWidget(folder)
@@ -403,6 +407,7 @@ def run_gui(args, owner=None):
             self.skipped = 0
             self.cursor = history.latest_id()  # no notification replay at startup
             self.window_cursor = self.cursor
+            self.asset_cursor = history.assets.latest_id()
             self.receiver = Receiver(history)
             self.loader = PreviewLoader()
             self.tray = QSystemTrayIcon(tray_icon(), app)
@@ -411,11 +416,12 @@ def run_gui(args, owner=None):
             self.status_action.setEnabled(False)
             self.menu.addSeparator()
             self.menu.addAction("Open bitmap history", self.show_history)
+            self.menu.addAction("Open generated assets", lambda: self.asset_window.focus())
             self.menu.addAction("Open workflow images", lambda: self.show_workflow())
-            self.menu.addAction("Open archive folder", lambda: self.open_path(history.images))
+            self.menu.addAction("Open archive folder", lambda: self.open_path(history.root))
             self.menu.addSeparator()
             self.mode_actions = {}
-            for mode, label in (("all", "All bitmap notifications"), ("final", "Final image notifications only"),
+            for mode, label in (("all", "All asset and bitmap notifications"), ("final", "Final outputs only"),
                                 ("paused", "Pause notifications (keep receiving)")):
                 action = QAction(label, self.menu)
                 action.setCheckable(True)
@@ -427,8 +433,10 @@ def run_gui(args, owner=None):
             self.menu.addAction("Quit VibeFlow", app.quit)
             self.tray.setContextMenu(self.menu)
             self.tray.activated.connect(self.activate)
-            self.tray.messageClicked.connect(self.show_history)
+            self.tray.messageClicked.connect(self.notification_clicked)
             self.window = ArchiveWindow(self)
+            self.asset_window = make_asset_window(self)
+            self.last_notification = "bitmap"
             from .moves_tree_ui import make_window
             self.workflow_window = make_window(self)
             self.popup = Popup(self)
@@ -449,6 +457,12 @@ def run_gui(args, owner=None):
             self.show_timer.start(750)
             app.aboutToQuit.connect(self.close)
 
+        def notification_clicked(self):
+            if self.last_notification == "asset":
+                self.asset_window.focus()
+            else:
+                self.show_history()
+
         def show_workflow(self, frame=None):
             self.workflow_window.focus_frame(frame)
 
@@ -467,6 +481,7 @@ def run_gui(args, owner=None):
             self.pending.clear()
             self.skipped = 0
             self.cursor = self.history.latest_id()
+            self.asset_cursor = self.history.assets.latest_id()
             self.popup.dismiss()
 
         def show_history(self, frame_id=None):
@@ -488,7 +503,7 @@ def run_gui(args, owner=None):
         def poll(self):
             state = self.receiver.status()
             text = ("Connected PIDs: " + ", ".join(map(str, state.pids)) if state.pids else
-                    "Waiting for bitmap producers…")
+                    "Waiting for asset and bitmap producers…")
             if state.last_error:
                 text += " · " + state.last_error
             self.status_action.setText(text)
@@ -514,6 +529,24 @@ def run_gui(args, owner=None):
                         and latest != self.window_cursor):
                     self.window.refresh()
                 self.window_cursor = latest
+                self.asset_window.poll()
+                asset_latest = self.history.assets.latest_id()
+                if asset_latest > self.asset_cursor:
+                    candidates = [a for a in self.history.assets.recent(limit=20) if a.id > self.asset_cursor]
+                    self.asset_cursor = asset_latest
+                    if self.mode == "final":
+                        candidates = [a for a in candidates if a.metadata["stage"] == "final"]
+                    if self.mode != "paused" and candidates:
+                        # Archive all completed files; coalesce only presentation.
+                        self.last_notification = "asset"
+                        title = "VibeFlow · Generated asset" if len(candidates) == 1 else "VibeFlow · New generated assets"
+                        message = describe_asset(candidates[0])
+                        if len(candidates) > 1:
+                            message += f" (+{len(candidates)-1} more)"
+                        if QSystemTrayIcon.isSystemTrayAvailable():
+                            self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 5000)
+                        else:
+                            self.window.status.setText(message)
             except Exception as exc:
                 self.window.status.setText(f"History unavailable ({type(exc).__name__})")
 
@@ -529,6 +562,7 @@ def run_gui(args, owner=None):
             self.popup.dismiss()
             self.loader.close()
             self.workflow_window.shutdown()
+            self.asset_window.hide()
             self.tray.hide()
             if not self.receiver.close():
                 logging.warning("Receiver did not stop before shutdown deadline")

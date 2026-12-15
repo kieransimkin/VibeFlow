@@ -11,11 +11,25 @@ The app and repository are named **VibeFlow**. The Python distribution is `dance
 After the initial release is verified:
 
 ```sh
-python -m pip install danceflow-vibeflow==0.1.0
+python -m pip install danceflow-vibeflow==0.2.0
 vibeflow
 ```
 
 Use `python -m danceflow_vibeflow` as an alternative. For development: `python -m pip install -e '.[dev]'`. For native builds, download the corresponding Windows ZIP, macOS app tar.gz or Linux tar.gz from GitHub Releases, extract the entire archive, and launch VibeFlow. The packages are portable; macOS is ad-hoc signed, not notarized, and Windows is unsigned. Linux requires a compatible Qt desktop and system libraries. No model download is required.
+
+## Generated assets from FrameRudiments and other producers
+
+VibeFlow 0.2.0 discovers independent named producer sockets in addition to the
+legacy RasterMoves socket. FrameRudiments streams generated frames through
+`moves` and exact arbitrary file attachments through the new `assets` group.
+The tray's **Open generated assets** window shows file name, producer, job,
+workflow, media type, size and SHA-256. Files are archived privately; they are
+never executed or automatically opened. Large files transfer in 4 MiB chunks,
+with acknowledgement, contiguous offsets and final length/hash validation.
+An interrupted transfer does not become a completed archive entry.
+
+See [asset transport](docs/ASSETS.md) for the protocol and producer API. The
+existing bitmap previews, zoom mosaics and history database remain compatible.
 
 ## RasterMoves integration and migration
 
