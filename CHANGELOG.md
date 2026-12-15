@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Always register producer sockets. Headless mode still suppresses tray autostart, and notification and event-type controls are unchanged.
+
 ## 0.3.0
 
 - Add Potbot Pondles: independent authenticated reasoning-result subscription, persistent history, plain-text viewer, coalesced notifications and native packaging smoke coverage.

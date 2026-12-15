@@ -4,8 +4,9 @@ VibeFlow provides one Socket.IO 5 (Socket.IO protocol v5 / Engine.IO v4)
 server per producer name and process, not per model or job. The CLI and desktop start it at entry;
 Python callers start it on their first bitmap-producing operation. It listens
 only on local IPC, never on a TCP port. A failure to start is logged and does
-not prevent image processing. Set `RASTERMOVES_MOVES=0` before starting the
-process to disable the service explicitly.
+not prevent image processing. Headless producers should set
+`VIBEFLOW_AUTOSTART=0` to leave the tray alone; the producer still
+registers and an already running tray can discover and subscribe to it.
 
 | Platform | Endpoint | Discovery descriptor |
 |---|---|---|

@@ -47,7 +47,25 @@ def test_legacy_wire_names(tmp_path):
     assert 'RasterMovesTray-' in supervisor.heartbeat_endpoint(12, tmp_path) if os.name == 'nt' else supervisor.heartbeat_endpoint(12, tmp_path).endswith('tray-12.sock')
 
 
-def test_headless_disable_alias(monkeypatch):
-    monkeypatch.setenv('VIBEFLOW_MOVES', '0')
-    monkeypatch.setattr(moves, 'MovesService', lambda: pytest.fail('disabled service must not start'))
-    assert moves.ensure_service() is None
+@pytest.mark.parametrize("autostart_flag", ["VIBEFLOW_AUTOSTART", "RASTERMOVES_TRAY_AUTOSTART"])
+def test_headless_disables_only_tray(monkeypatch, autostart_flag):
+    for key in ("VIBEFLOW_MOVES", "RASTERMOVES_MOVES", "FRAMERUDIMENTS_ASSETS", autostart_flag):
+        monkeypatch.setenv(key, "0")
+    monkeypatch.setattr(moves, "_service", None)
+    monkeypatch.setattr(moves, "_named_services", {})
+    monkeypatch.setattr(moves, "_failed", False)
+    monkeypatch.setattr(moves, "_named_failed", set())
+    tray_launches = []
+    monkeypatch.setattr(supervisor, "TrayMonitor", lambda *a: tray_launches.append(a))
+
+    class Service:
+        directory = object()
+
+        def start(self):
+            return self
+
+    monkeypatch.setattr(moves, "MovesService", lambda **_: Service())
+    for name in ("RasterMoves", "FrameRudiments", "PixelCue", "Potbot"):
+        service = moves.ensure_service(producer=name)
+        assert service is not None and service is moves.current_service(name)
+    assert not tray_launches

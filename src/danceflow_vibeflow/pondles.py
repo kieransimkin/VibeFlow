@@ -112,7 +112,7 @@ def publish_pondle(*, result_id, model, provider, role, completed_ns, text,
     local-monitor response data, not hidden deliberation or prompts.
     """
     global _worker
-    if os.environ.get("VIBEFLOW_PONDLES") == "0" or os.environ.get("VIBEFLOW_MOVES") == "0":
+    if os.environ.get("VIBEFLOW_PONDLES") == "0":
         return False
     content = checked_content(dict(producer="Potbot", kind="reasoning.result", result_id=result_id,
                                    model=model, provider=provider, role=role, completed_ns=completed_ns,

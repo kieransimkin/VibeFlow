@@ -47,7 +47,7 @@ def test_no_subscriber_no_encode(monkeypatch, tmp_path):
 
 
 def test_job_context_nested_and_reset(monkeypatch):
-    monkeypatch.setenv("RASTERMOVES_MOVES", "0")
+    monkeypatch.setattr(moves, "ensure_service", lambda **_: None)
     @moves.bitmap_job("inner")
     def inner():
         return moves._job.get()
@@ -80,7 +80,8 @@ def test_registry_contract(tmp_path):
             moves.discover(directory)
 
 
-def test_actual_ipc_binary_group_and_cleanup(tmp_path):
+@pytest.mark.parametrize("producer", ["RasterMoves", "FrameRudiments"])
+def test_actual_ipc_binary_group_and_cleanup(tmp_path, producer):
     socketio = pytest.importorskip("socketio")
     aiohttp = pytest.importorskip("aiohttp")
     # macOS limits Unix socket paths to around 104 bytes; keep this fixture short.
@@ -92,15 +93,19 @@ import sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from danceflow_vibeflow import moves
-service = moves.MovesService(Path(sys.argv[1])).start()
-moves._service = service
-@moves.bitmap_job("synthetic")
+from danceflow_vibeflow import moves, moves_supervisor
+producer = sys.argv[2]
+moves.registry_dir = lambda: Path(sys.argv[1])
+tray_attempts = []
+moves_supervisor.TrayMonitor = lambda *a: tray_attempts.append(a)
+service = moves.ensure_service(producer=producer)
+assert service is not None and not tray_attempts
+@moves.bitmap_job("synthetic", producer=producer)
 def generate():
     for stage in ("tile", "stitched", "final"):
-        moves.publish_bitmap(Image.new("RGB", (3, 2), (11, 22, 33)), stage)
+        moves.publish_bitmap(Image.new("RGB", (3, 2), (11, 22, 33)), stage, producer=producer)
     pixels = np.random.default_rng(1).integers(0, 256, (1400, 1400, 3), dtype=np.uint8)
-    moves.publish_bitmap(Image.fromarray(pixels), "final")
+    moves.publish_bitmap(Image.fromarray(pixels), "final", producer=producer)
 try:
     for line in sys.stdin:
         if line.strip() == "generate":
@@ -113,8 +118,8 @@ finally:
     env = os.environ.copy()
     source_root = Path(moves.__file__).resolve().parents[1]
     env["PYTHONPATH"] = str(source_root) + os.pathsep + env.get("PYTHONPATH", "")
-    env.pop("RASTERMOVES_MOVES", None)
-    child = subprocess.Popen([sys.executable, "-c", script, str(directory)], stdin=subprocess.PIPE,
+    env.update(VIBEFLOW_AUTOSTART="0", VIBEFLOW_MOVES="0", RASTERMOVES_MOVES="0", FRAMERUDIMENTS_ASSETS="0")
+    child = subprocess.Popen([sys.executable, "-c", script, str(directory), producer], stdin=subprocess.PIPE,
                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=env)
     def command(line):
         child.stdin.write(line + "\n")

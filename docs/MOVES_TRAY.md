@@ -68,9 +68,9 @@ bitmap streams; the tray uses the desktop session in which it was started.
   The watchdog retries the check periodically and logs a warning.
 - Graceful tray exit clears only its own PID file. If a renderer is still
   running, it automatically relaunches the tray at the next check. Set
-  `RASTERMOVES_TRAY_AUTOSTART=0` on renderers to disable the watchdog (useful on
-  headless servers or in tests); this does not disable the bitmap IPC service.
-  `RASTERMOVES_MOVES=0` disables both. An invalid/unsafe PID file is not blindly
+  `VIBEFLOW_AUTOSTART=0` (legacy alias: `RASTERMOVES_TRAY_AUTOSTART=0`)
+  on headless renderers to disable the watchdog without disabling their own
+  IPC endpoints. An invalid/unsafe PID file is not blindly
   removed; inspect it locally before removing it with every tray stopped.
 
 The native RasterMoves desktop build starts the released VibeFlow package via its tray-only entry point; a separately installed VibeFlow executable can be selected with `VIBEFLOW_EXECUTABLE` (or the legacy override). A

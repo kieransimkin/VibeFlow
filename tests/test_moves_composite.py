@@ -104,7 +104,7 @@ def test_virtual_canvas_does_not_allocate_native_size(tmp_path):
 
 
 def test_scope_nesting_and_independent_jobs(monkeypatch):
-    monkeypatch.setenv("RASTERMOVES_MOVES","0")
+    monkeypatch.setattr(moves, "ensure_service", lambda **_: None)
     @moves.bitmap_job("a")
     def job():
         return moves._job.get(), moves._workflow.get()

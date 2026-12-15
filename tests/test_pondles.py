@@ -73,7 +73,6 @@ def test_bounded_queue_and_disable(monkeypatch):
     class Running:
         def is_alive(self): return True
     monkeypatch.setattr(pondles, "_worker", Running())
-    monkeypatch.delenv("VIBEFLOW_MOVES", raising=False)
     monkeypatch.delenv("VIBEFLOW_PONDLES", raising=False)
     fields = {k: v for k, v in content().items() if k not in {"producer", "kind"}}
     assert pondles.publish_pondle(**fields)

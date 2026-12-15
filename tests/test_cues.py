@@ -71,7 +71,6 @@ def test_enqueue_is_bounded_and_disabled(monkeypatch):
         def is_alive(self): return True
     monkeypatch.setattr(cues, "_worker", AlreadyRunning())
     monkeypatch.delenv("VIBEFLOW_CUES", raising=False)
-    monkeypatch.delenv("VIBEFLOW_MOVES", raising=False)
     assert cues.publish_cue(**content())
     assert not cues.publish_cue(**content())
     assert cues._queue.qsize() == 1

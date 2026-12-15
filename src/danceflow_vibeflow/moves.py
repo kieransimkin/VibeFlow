@@ -502,10 +502,6 @@ def ensure_service(*, producer="RasterMoves") -> MovesService | None:
     global _service, _failed
     producer = producer_name(producer)
     legacy = producer == "RasterMoves"
-    if os.environ.get("VIBEFLOW_MOVES") == "0" or (legacy and os.environ.get("RASTERMOVES_MOVES") == "0"):
-        return None
-    if producer == "FrameRudiments" and os.environ.get("FRAMERUDIMENTS_ASSETS") == "0":
-        return None
     with _guard:
         existing = _service if legacy else _named_services.get(producer)
         if existing is not None:

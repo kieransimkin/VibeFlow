@@ -161,7 +161,7 @@ def publish_cue(*, producer, kind, subject, evidence, summary, details=None):
     producer work unaffected; the receiver archives only acknowledged events.
     """
     global _worker, _dropped
-    if os.environ.get("VIBEFLOW_CUES") == "0" or os.environ.get("VIBEFLOW_MOVES") == "0":
+    if os.environ.get("VIBEFLOW_CUES") == "0":
         return False
     event = checked_content(dict(producer=producer, kind=kind, subject=subject,
                                  evidence=evidence, summary=summary, details={} if details is None else details))
