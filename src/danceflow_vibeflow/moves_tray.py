@@ -120,21 +120,13 @@ def run_gui(args, owner=None):
             self.pending.clear()
             self.executor.shutdown(wait=False, cancel_futures=True)
 
+    from .tray_icon import TrayDance, make_icons
+    dance_icons = []
+
     def tray_icon():
-        # Generated vector-like raster icon; independent of model assets and themes.
-        pix = QPixmap(64, 64)
-        pix.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pix)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#236c87"))
-        painter.drawRoundedRect(3, 3, 58, 58, 12, 12)
-        for x, y, col in [(12, 12, "#d5f2fa"), (34, 12, "#6ecce7"),
-                          (12, 34, "#6ecce7"), (34, 34, "#ffffff")]:
-            painter.setBrush(QColor(col))
-            painter.drawRoundedRect(x, y, 18, 18, 3, 3)
-        painter.end()
-        return QIcon(pix)
+        if not dance_icons:
+            dance_icons.extend(make_icons())
+        return dance_icons[0]
 
     class Popup(QWidget):
         def __init__(self, owner):
@@ -522,7 +514,12 @@ def run_gui(args, owner=None):
             self.receiver = Receiver(history)
             self.loader = PreviewLoader()
             self.tray = QSystemTrayIcon(tray_icon(), app)
+            self.dance = TrayDance(self.tray, app, dance_icons, enabled=self.settings.value("danceOnNotifications", True, type=bool))
             self.menu = QMenu()
+            dance_toggle = self.menu.addAction("Dance on notifications (60 fps)")
+            dance_toggle.setCheckable(True)
+            dance_toggle.setChecked(self.dance.enabled)
+            dance_toggle.toggled.connect(self.set_dance)
             self.status_action = self.menu.addAction("Looking for bitmap producers…")
             self.status_action.setEnabled(False)
             self.menu.addSeparator()
@@ -668,6 +665,10 @@ def run_gui(args, owner=None):
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
                 QMessageBox.warning(self.window, "VibeFlow", f"Cannot open {path}")
 
+        def set_dance(self, enabled):
+            self.settings.setValue("danceOnNotifications", enabled)
+            self.dance.set_enabled(enabled)
+
         def set_mode(self, mode):
             self.mode = mode
             self.settings.setValue("popupMode", mode)
@@ -682,6 +683,7 @@ def run_gui(args, owner=None):
             self.asset_cursor = self.history.assets.latest_id()
             self.popup.dismiss()
             if mode == "paused":
+                self.dance.stop()
                 self.face_popup.dismiss()
 
         def show_history(self, frame_id=None):
@@ -721,6 +723,8 @@ def run_gui(args, owner=None):
                     self.cursor, frames, missed = self.history.since(self.cursor, limit=20,
                                                                      final_only=self.mode == "final")
                     self.skipped += missed
+                    if frames:
+                        self.dance.notify()
                     for frame in frames:
                         if len(self.pending) == self.pending.maxlen:
                             self.skipped += 1
@@ -738,6 +742,7 @@ def run_gui(args, owner=None):
                     if self.mode == "final":
                         candidates = [a for a in candidates if a.metadata["stage"] == "final"]
                     if self.mode != "paused" and candidates:
+                        self.dance.notify()
                         # Archive all completed files; coalesce only presentation.
                         self.last_notification = "asset"
                         title = "VibeFlow · Generated asset" if len(candidates) == 1 else "VibeFlow · New generated assets"
@@ -766,6 +771,7 @@ def run_gui(args, owner=None):
                     self.cue_last_popup = time.monotonic()
                     suffix = f" (+{count - 1} more)" if count > 1 else ""
                     self.last_notification = "cue"
+                    self.dance.notify()
                     preview = cue_face_pixmap(cue)
                     if not preview.isNull():
                         self.face_popup.present(cue, preview, count)
@@ -783,6 +789,7 @@ def run_gui(args, owner=None):
             self.popup.show_frame(frame, len(self.pending))
 
         def close(self):
+            self.dance.stop()
             self.poll_timer.stop()
             self.show_timer.stop()
             self.popup.dismiss()

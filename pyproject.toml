@@ -33,6 +33,9 @@ vibeflow = "danceflow_vibeflow.moves_tray:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+danceflow_vibeflow = ["tray_assets/*.png"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

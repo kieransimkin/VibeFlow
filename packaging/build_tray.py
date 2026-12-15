@@ -29,6 +29,7 @@ def main():
                     "--name", "VibeFlow", "--osx-bundle-identifier", "uk.co.kieransimkin.vibeflow", "--distpath", str(dist), "--workpath", str(work),
                     "--specpath", str(work), "--collect-submodules", "socketio",
                     "--collect-submodules", "engineio", "--hidden-import", "engineio.async_drivers.aiohttp",
+                    "--collect-data", "danceflow_vibeflow",
                     *excluded, str(ROOT / "packaging" / "tray_main.py")], check=True, cwd=ROOT, env=owner.environment())
     if sys.platform == "darwin":
         bundle = dist / "VibeFlow.app"
