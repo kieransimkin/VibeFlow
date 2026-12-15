@@ -1,0 +1,53 @@
+"""Standalone release, launch selection and legacy protocol identity."""
+from pathlib import Path
+import os
+import sys
+import pytest
+
+from danceflow_vibeflow import moves, moves_supervisor as supervisor
+from danceflow_vibeflow import __version__
+
+
+def test_standalone_import_does_not_load_rastermoves():
+    import subprocess
+    code = 'import sys; from danceflow_vibeflow import moves, moves_receiver, moves_supervisor; assert not any(n == "rastermoves" or n.startswith("rastermoves.") for n in sys.modules)'
+    root = Path(moves.__file__).resolve().parents[1]
+    subprocess.run([sys.executable, '-c', code], check=True,
+                   env={**os.environ, 'PYTHONPATH': str(root) + os.pathsep + os.environ.get('PYTHONPATH', '')})
+
+
+def test_launch_installed_package_not_unrelated_path(monkeypatch):
+    for key in ('VIBEFLOW_EXECUTABLE', 'RASTERMOVES_TRAY_EXECUTABLE'):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(supervisor.importlib.util, 'find_spec', lambda name: object())
+    monkeypatch.setattr(sys, 'frozen', False, raising=False)
+    assert supervisor.launch_command()[1:] == ['-m', 'danceflow_vibeflow']
+
+
+def test_frozen_renderer_entrypoint(monkeypatch):
+    for key in ('VIBEFLOW_EXECUTABLE', 'RASTERMOVES_TRAY_EXECUTABLE', 'APPIMAGE'):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    assert supervisor.launch_command() == [sys.executable, '--vibeflow']
+
+
+def test_legacy_executable_override(monkeypatch, tmp_path):
+    executable = tmp_path / 'VibeFlow'
+    executable.touch()
+    monkeypatch.delenv('VIBEFLOW_EXECUTABLE', raising=False)
+    monkeypatch.setenv('RASTERMOVES_TRAY_EXECUTABLE', str(executable))
+    assert supervisor.launch_command() == [str(executable)]
+
+
+def test_legacy_wire_names(tmp_path):
+    assert moves.SCHEMA == 1 and moves.GROUP == 'moves'
+    registry = supervisor.Registry(tmp_path)
+    assert registry.pidfile.name == 'tray.pid'
+    assert registry.lockfile.name == 'tray-start.lock'
+    assert 'RasterMovesTray-' in supervisor.heartbeat_endpoint(12, tmp_path) if os.name == 'nt' else supervisor.heartbeat_endpoint(12, tmp_path).endswith('tray-12.sock')
+
+
+def test_headless_disable_alias(monkeypatch):
+    monkeypatch.setenv('VIBEFLOW_MOVES', '0')
+    monkeypatch.setattr(moves, 'MovesService', lambda: pytest.fail('disabled service must not start'))
+    assert moves.ensure_service() is None

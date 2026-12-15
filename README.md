@@ -1,0 +1,51 @@
+# VibeFlow
+
+By **[Kieran Simkin](https://kieransimkin.co.uk/)** · [DanceFlow ecosystem](https://kieransimkin.co.uk/danceflow/) · [Repository](https://github.com/kieransimkin/VibeFlow) · [Releases](https://github.com/kieransimkin/VibeFlow/releases) · [Issues](https://github.com/kieransimkin/VibeFlow/issues)
+
+A standalone cross-platform desktop companion for the DanceFlow ecosystem, extracted from RasterMoves. VibeFlow discovers authenticated local bitmap streams, displays image-rich notifications, reconstructs tiled canvases, and navigates registered workflow image trees and world-space coverage. It does not load neural models, use CUDA, upload images, or expose a TCP listener.
+
+## Install
+
+The app and repository are named **VibeFlow**. The Python distribution is `danceflow-vibeflow` (the unrelated `vibeflow` name is already taken), and its import namespace is `danceflow_vibeflow`.
+
+After the initial release is verified:
+
+```sh
+python -m pip install danceflow-vibeflow==0.1.0
+vibeflow
+```
+
+Use `python -m danceflow_vibeflow` as an alternative. For development: `python -m pip install -e '.[dev]'`. For native builds, download the corresponding Windows ZIP, macOS app tar.gz or Linux tar.gz from GitHub Releases, extract the entire archive, and launch VibeFlow. The packages are portable; macOS is ad-hoc signed, not notarized, and Windows is unsigned. Linux requires a compatible Qt desktop and system libraries. No model download is required.
+
+## RasterMoves integration and migration
+
+RasterMoves imports the exact released Python package and starts the process-local IPC service at CLI/GUI startup or its first library bitmap operation. All producers share the existing account-wide tray election lock, PID file, authenticated heartbeat and history archive. The existing `moves` schema 1, discovery paths, Windows named-pipe names, Unix sockets, Qt preferences and SQLite history are unchanged. The old RasterMoves tray can coexist during migration without spawning a duplicate; quit it after stopping old producers, then start VibeFlow. Existing `rastermoves.moves` imports continue to work through a compatibility module alias. The new public producer API is `danceflow_vibeflow.moves`.
+
+No PID file means launch a detached VibeFlow. A missed heartbeat for over 60 seconds causes a process-identity check; only a dead/reused PID can be replaced. The running tray is independent of producer lifetimes. Set `VIBEFLOW_EXECUTABLE` to an absolute native VibeFlow executable if preferred. `VIBEFLOW_AUTOSTART=0` disables automatic launch for headless producers; `VIBEFLOW_MOVES=0` disables service and autostart. The corresponding legacy `RASTERMOVES_*` environment variables remain supported. A newly launched tray may miss early frames because discovery is asynchronous and the protocol has no replay.
+
+```python
+from danceflow_vibeflow.moves import bitmap_job, workflow_scope, publish_bitmap
+
+@bitmap_job("example")
+def report(image):
+    with workflow_scope("run-001", "root", label="Example", title="Root image"):
+        publish_bitmap(image, "final", workflow_role="output")
+```
+
+Run `python examples/demo_tray.py` after launching the tray for a model-free IPC demo. See [the wire protocol](docs/MOVES.md) and [the user and developer guide](docs/MOVES_TRAY.md) for fragment geometry, workflow trees, notifications, storage and privacy.
+
+## Repository and contributor conventions
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). VibeFlow adopts Potbot’s reusable Git line-ending/binary policy, Windows inherited-ACL temporary storage, short unique pytest paths, preflighted subprocess environments, bounded cleanup and exact-source patch checks. Use the [development guide](docs/DEVELOPMENT.md) and focused test runner:
+
+```powershell
+pwsh ./scripts/Invoke-Tests.ps1 tests/test_repository_hardening.py tests/test_moves.py
+```
+
+On any platform, `python scripts/check.py -- tests/test_moves.py` is equivalent. Whole-suite runs require `--full-suite` / `-FullSuite`; release CI qualifies all supported desktop platforms. The current verified state and development history are separated into [MODEL.md](MODEL.md) and [MEMORY.md](MEMORY.md).
+
+## Release pipeline
+
+PRs and pushes build and test a wheel and native applications on Windows, macOS and Linux. A `v<version>` tag matching `pyproject.toml` builds the same immutable source, tests and smoke-tests the installed wheel, and produces versioned native archives plus the wheel, source distribution and SHA-256 checksums. The tagged workflow publishes to PyPI using Trusted Publishing, then creates a GitHub release after all jobs pass. Configure the initial pending trusted publisher for `danceflow-vibeflow`: owner `kieransimkin`, repository `VibeFlow`, workflow `release.yml`, environment `pypi`. Never use the unrelated `vibeflow` PyPI project. See [release checklist](docs/RELEASING.md). Native artifacts are not notarized or authenticode signed.
+
+GPL-3.0-only; extracted from RasterMoves by Kieran Simkin. See [LICENSE](LICENSE).

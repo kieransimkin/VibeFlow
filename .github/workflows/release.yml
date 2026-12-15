@@ -1,0 +1,139 @@
+name: Build and release VibeFlow
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vibeflow-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+jobs:
+  python-dist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Validate version and tag
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, pathlib, tomllib, re
+          project = tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']
+          version = project['version']
+          module = pathlib.Path('src/danceflow_vibeflow/__init__.py').read_text()
+          assert re.search(r'^__version__ = "' + re.escape(version) + r'"$', module, re.M)
+          if os.environ['GITHUB_REF_TYPE'] == 'tag':
+              assert os.environ['GITHUB_REF_NAME'] == 'v' + version, 'Tag/version mismatch'
+          PY
+      - run: python -m pip install 'build>=1.2' 'twine>=6'
+      - run: python scripts/check.py --build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: python-dist
+          path: dist/*
+          if-no-files-found: error
+  native:
+    needs: python-dist
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      QT_QPA_PLATFORM: offscreen
+      VIBEFLOW_AUTOSTART: '0'
+      RASTERMOVES_TRAY_AUTOSTART: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: python-dist
+          path: dist
+      - name: Install the exact built wheel
+        shell: bash
+        run: |
+          python -m pip install dist/*.whl 'pytest>=8' 'pyinstaller>=6.12,<7'
+          python -m pip check
+          python -c 'import danceflow_vibeflow; import socketio; from PySide6.QtWidgets import QApplication; print(danceflow_vibeflow.__version__, danceflow_vibeflow.__file__)'
+          python -m danceflow_vibeflow --version
+      - name: Exercise installed package, actual IPC and Qt
+        # Clear the source-tree pythonpath in pytest configuration; run against the wheel.
+        run: python scripts/check.py --installed --full-suite
+      - run: python packaging/build_tray.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            dist-native/VibeFlow-*.zip
+            dist-native/VibeFlow-*.tar.gz
+          if-no-files-found: error
+  pypi:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [python-dist, native]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/danceflow-vibeflow/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: python-dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
+        with:
+          packages-dir: dist
+  github-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [python-dist, native, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: python-dist
+          path: release
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: release
+      - name: Attach exact artifacts and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # An existing published release must never be modified.
+          if gh release view "$TAG" --json isDraft --jq .isDraft > release-state; then
+            test "$(cat release-state)" = true || { echo 'Already published; refusing to replace assets'; exit 1; }
+          else
+            gh release create "$TAG" --verify-tag --draft --title "VibeFlow $TAG" --generate-notes
+          fi
+          printf 'tag=%s\ncommit=%s\n' "$TAG" "$(git rev-parse HEAD)" > release/SOURCE.txt
+          (cd release && sha256sum -- * > SHA256SUMS.txt)
+          gh release upload "$TAG" release/* --clobber
+          gh release edit "$TAG" --draft=false

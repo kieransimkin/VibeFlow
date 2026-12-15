@@ -1,0 +1,9 @@
+# VibeFlow working model
+
+## Observed state
+
+Initial version 0.1.0 extracts RasterMoves' live bitmap IPC, history archive, workflow composition, desktop tray and heartbeat supervision. The Python distribution is `danceflow-vibeflow`; the application and canonical repository are VibeFlow. The legacy `moves` schema and per-account registry/history remain compatible. The package does not depend on RasterMoves or neural runtimes.
+
+## Uncertainties and qualification
+
+The standalone package, platform tests and release definitions are prepared. The initial GitHub/PyPI publication and actual Windows/macOS/Linux native build qualification require the first remote CI run. The companion migration patch pins 0.1.0 and must not be merged until that exact release is verified. Do not turn this intended state into a claim of publication. Track evidence in MEMORY.md.

@@ -1,0 +1,3 @@
+# Third-party notices
+
+VibeFlow is derived from RasterMoves, licensed GPL-3.0-only. VibeFlow includes dependencies such as Qt/PySide6, Pillow, NumPy, aiohttp, python-socketio, python-engineio, psutil, filelock and platformdirs in its native builds. Each retains its own licence. The native packaging script includes the installed distributions' licence files and metadata when present, and VibeFlow's own licence. Qt/PySide6 and the packaged Qt libraries remain subject to their applicable LGPL/GPL or other licence terms. This notice does not supersede those terms. See the exact per-build dependency metadata and upstream distribution sources; do not strip their notices.
