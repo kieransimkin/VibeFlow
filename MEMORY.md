@@ -1,5 +1,9 @@
 # Development memory
 
+## Windows discovery (2026-12-16)
+
+- A restricted renderer could bind its named pipe but could not publish in the old profile directory. Five test processes with two different scratch paths successfully registered and cleaned up in the same account Temp subfolder. The restricted host separately denied named-pipe clients and election locks. Registration alone does not establish notification delivery.
+
 ## Initial extraction (2026-12-15)
 
 - Source: RasterMoves commit `c4c816f7d024f3b7aac7b59d24c4fba2b16099a9`; extracted protocol, archive, tray, supervisor and workflow reconstruction without changing the legacy wire identity.
