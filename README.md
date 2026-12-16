@@ -11,7 +11,7 @@ The app and repository are named **VibeFlow**. The Python distribution is `dance
 After the initial release is verified:
 
 ```sh
-python -m pip install danceflow-vibeflow==0.3.1
+python -m pip install danceflow-vibeflow==0.3.2
 vibeflow
 ```
 
@@ -42,6 +42,8 @@ show the model, not private result text. They can be disabled independently.
 No provider prompts, hidden thought traces, or execution authority are carried.
 See [Pondle protocol and privacy](docs/PONDLES.md). Upgrade/restart the tray to
 receive Pondles; older producers and their existing groups remain compatible.
+
+On Windows, bitmap and file alerts share a 15-second card on the screen under the pointer. Hover to keep it open. The tray menu reports the last visibility check. Choose **Show latest bitmap** to reopen a missed image without adding it to history again. See [popup behaviour and troubleshooting](docs/MOVES_TRAY.md#notifications-and-history).
 
 In the tray menu, select **Pause notifications (keep receiving)** to mute popups while still archiving events. Click the checked item again to resume the previous notification mode (**All asset and bitmap notifications** or **Final outputs only**).
 

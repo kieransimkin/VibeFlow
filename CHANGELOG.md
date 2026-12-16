@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Show Windows bitmap and generated-file alerts together on the pointer display for 15 seconds. Check visibility and reposition once if hidden or covered.
+- Add **Show latest bitmap** and the explicit launch option `--preview-latest` to review a saved image without re-sending it.
+
 ## 0.3.1
 
 - Fix both Quit actions when the workflow viewer is open.

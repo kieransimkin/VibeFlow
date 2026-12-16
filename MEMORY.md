@@ -1,5 +1,9 @@
 # Development memory
 
+## Popup delivery (2026-12-16)
+
+A bitmap and a generated file could be archived together while a five-second preview went unseen. The Windows tray now presents both channels on one card, tests its position once after showing and allows manual recall. The archive and transport stay unchanged. Offscreen tests simulate display selection and occlusion. Interactive Windows acceptance remains separate.
+
 ## Windows discovery (2026-12-16)
 
 - A restricted renderer could bind its named pipe but could not publish in the old profile directory. Five test processes with two different scratch paths successfully registered and cleaned up in the same account Temp subfolder. The restricted host separately denied named-pipe clients and election locks. Registration alone does not establish notification delivery.

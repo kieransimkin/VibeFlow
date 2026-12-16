@@ -2,6 +2,8 @@
 
 ## Observed state
 
+The 0.3.2 desktop UI samples its own Windows popup after display. A positive check means the window occupied at least one of three test points at that instant. Archive acknowledgement, window visibility and human observation remain separate.
+
 The 0.3.1 candidate separates transient Windows producer descriptors from persistent tray election state. The tray reads both generations. Registration is per producer and PID. Receipt still depends on a successful authenticated pipe connection.
 
 Initial version 0.1.0 extracts RasterMoves' live bitmap IPC, history archive, workflow composition, desktop tray and heartbeat supervision. The Python distribution is `danceflow-vibeflow`; the application and canonical repository are VibeFlow. The legacy `moves` schema and per-account registry/history remain compatible. The package does not depend on RasterMoves or neural runtimes.

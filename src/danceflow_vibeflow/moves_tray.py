@@ -122,7 +122,9 @@ def run_gui(args, owner=None):
             self.pending.clear()
             self.executor.shutdown(wait=False, cancel_futures=True)
 
+    from . import popup_display
     from .tray_icon import TrayDance, make_icons
+    from PySide6.QtGui import QCursor
     dance_icons = []
 
     def tray_icon():
@@ -153,6 +155,7 @@ def run_gui(args, owner=None):
             top = QHBoxLayout()
             name = text_label("VIBEFLOW  ·  LIVE BITMAP")
             name.setStyleSheet("font-weight: bold; color: #9fd9ee; font-size: 11px;")
+            self.heading = name
             top.addWidget(name, 1)
             close = QPushButton("×")
             close.setFixedWidth(28)
@@ -170,8 +173,16 @@ def run_gui(args, owner=None):
             self.info = text_label()
             self.info.setStyleSheet("color: #bccddd; font-size: 11px;")
             layout.addWidget(self.info)
+            self.file_label = text_label()
+            self.file_label.setStyleSheet("color: #9fd9ee; font-size: 12px;")
+            self.file_label.hide()
+            layout.addWidget(self.file_label)
+            self.files = QPushButton("Open generated assets")
+            self.files.clicked.connect(self.open_files)
+            self.files.hide()
+            layout.addWidget(self.files)
             bottom = QHBoxLayout()
-            view = QPushButton("View workflow")
+            view = self.view = QPushButton("View workflow")
             view.clicked.connect(self.open_current)
             bottom.addWidget(view, 1)
             pause = QPushButton("Pause popups")
@@ -180,9 +191,17 @@ def run_gui(args, owner=None):
             layout.addLayout(bottom)
             self.timer = QTimer(self)
             self.timer.setSingleShot(True)
-            self.timer.timeout.connect(self.hide)
+            self.timer.timeout.connect(self.expire_frame)
+            self.file_timer = QTimer(self)
+            self.file_timer.setSingleShot(True)
+            self.file_timer.timeout.connect(self.expire_file)
+            self.check = QTimer(self)
+            self.check.setSingleShot(True)
+            self.check.timeout.connect(self.check_display)
+            self.windows = popup_display.windows_desktop(owner.app)
+            self.relocated = False
 
-        def show_frame(self, frame, backlog=0):
+        def show_frame(self, frame, backlog=0, *, recalled=False):
             def assembled(_path, bounds):
                 # Rebuild from the archive, not the coalesced popup queue.
                 # An authoritative final for this pass automatically wins.
@@ -201,11 +220,12 @@ def run_gui(args, owner=None):
                 return QImage.fromData(data.getvalue(), "PNG")
 
             self.owner.loader.request("popup", frame.path, self.preview.size(),
-                                      lambda pix: self.present(frame, backlog, pix),
+                                      lambda pix: self.present(frame, backlog, pix, recalled=recalled),
                                       renderer=assembled if (frame.metadata["stage"] == "tile" or
                                           frame.metadata.get("workflow_role") in {"output", "cached"}) else read_preview)
 
-        def present(self, frame, backlog, pix):
+        def present(self, frame, backlog, pix, *, recalled=False):
+            self.heading.setText("VIBEFLOW  ·  SAVED BITMAP" if recalled else "VIBEFLOW  ·  LIVE BITMAP")
             self.frame = frame
             self.frame_id = frame.id
             if pix.isNull():
@@ -215,24 +235,100 @@ def run_gui(args, owner=None):
             self.title.setText(describe(frame))
             suffix = f" · {backlog} more archived" if backlog else ""
             self.info.setText(f"#{frame.metadata['sequence']} · {frame.metadata.get('phase', frame.metadata['operation'])}" + suffix)
+            self.timer.start(15000 if self.windows else 5000)
+            self.display()
+
+        def present_file(self, message):
+            # Files and bitmaps arrive independently. Keep separate actions and
+            # expiry times so neither channel can cover or displace the other.
+            self.file_label.setText(self.file_label.fontMetrics().elidedText(
+                "File · " + " ".join(message.split()), Qt.TextElideMode.ElideMiddle, 312))
+            self.file_timer.start(15000)
+            self.display()
+
+        def display(self):
+            bitmap = self.frame is not None
+            attachment = self.file_timer.isActive()
+            if not (bitmap or attachment):
+                self.check.stop()
+                self.hide()
+                return
+            if not bitmap:
+                self.heading.setText("VIBEFLOW  ·  GENERATED ASSETS")
+            for child in (self.preview, self.title, self.info, self.view):
+                child.setVisible(bitmap)
+            self.file_label.setVisible(attachment)
+            self.files.setVisible(attachment)
+            self.layout().activate()
             self.adjustSize()
-            # Tray coordinates on Windows, macOS menu bar and compatible Linux DEs;
-            # some Wayland compositors do not allow application-controlled position.
+            if self.windows:
+                self.relocated = False
+                self.place()
+                self.check.start(250)
+                return
             tray_rect = self.owner.tray.geometry()
             screen = QApplication.screenAt(tray_rect.center()) if tray_rect.isValid() else None
             screen = screen or QApplication.primaryScreen()
             if screen is not None:
                 area = screen.availableGeometry()
-                x = area.right() - self.width() - 12
-                y = area.bottom() - self.height() - 12
-                if tray_rect.isValid() and tray_rect.center().y() < area.center().y():
-                    y = area.top() + 12
-                self.move(max(area.left(), x), max(area.top(), y))
+                upper = tray_rect.isValid() and tray_rect.center().y() < area.center().y()
+                self.move(*popup_display.corner(area, self.size(), upper=upper))
             self.show()
             self.raise_()
-            self.timer.start(5000)
+
+        def place(self):
+            screen = popup_display.target_screen(self.owner.app, QCursor.pos(), self.owner.tray.geometry())
+            if screen is not None:
+                if self.screen() != screen:
+                    self.setScreen(screen)
+                self.move(*popup_display.corner(screen.availableGeometry(), self.size(), upper=self.relocated))
+            self.show()
+            self.raise_()
+
+        def check_display(self):
+            if not self.isVisible():
+                return
+            result = popup_display.exposure(self)
+            if result in ("hidden", "covered") and not self.relocated:
+                self.relocated = True
+                if result == "hidden":
+                    # A reused HWND can be cloaked on a previous virtual desktop.
+                    # Recreate just this tool, without activating another window.
+                    self.hide()
+                    self.destroy()
+                self.place()
+                self.check.start(400)
+                return
+            label = {"exposed": "visible", "hidden": "hidden", "covered": "covered",
+                     "unknown": "visibility unknown"}[result]
+            self.owner.preview_status.setText("Last popup check · " + label)
+
+        def expire_frame(self):
+            if self.windows and self.underMouse():
+                self.timer.start(1000)
+                return
+            self.frame = self.frame_id = None
+            self.preview.clear()
+            self.display()
+
+        def expire_file(self):
+            if self.underMouse():
+                self.file_timer.start(1000)
+                return
+            self.file_label.clear()
+            self.display()
+
+        def open_files(self):
+            self.owner.asset_window.focus()
+            self.dismiss()
 
         def dismiss(self):
+            self.check.stop()
+            self.file_timer.stop()
+            self.file_label.clear()
+            self.frame = self.frame_id = None
+            self.preview.clear()
+            self.owner.cancel_recall()
             self.owner.loader.cancel("popup")
             self.timer.stop()
             self.hide()
@@ -601,6 +697,11 @@ def run_gui(args, owner=None):
             self.status_action.setEnabled(False)
             self.menu.addSeparator()
             self.menu.addAction("Open bitmap history", self.show_history)
+            self.recall_action = self.menu.addAction("Show latest bitmap", self.recall_latest)
+            self.recall_action.setEnabled(self.mode != "paused")
+            self.preview_status = self.menu.addAction("No popup checked yet")
+            self.preview_status.setEnabled(False)
+            self.preview_status.setVisible(popup_display.windows_desktop(app))
             self.menu.addAction("Open CUE discoveries", self.show_cues)
             self.menu.addAction("Open Pondles", lambda: self.pondle_window.focus())
             pondle_toggle = self.menu.addAction("Pondle notifications")
@@ -652,7 +753,41 @@ def run_gui(args, owner=None):
                 self.receiver.start()
             self.poll_timer.start(400)
             self.show_timer.start(750)
+            self.recall = None
+            self.recall_timer = QTimer(self.menu)
+            self.recall_timer.timeout.connect(self.finish_recall)
             app.aboutToQuit.connect(self.close)
+            if getattr(args, "preview_latest", False):
+                QTimer.singleShot(0, self.recall_latest)
+
+        def recall_latest(self):
+            if self.mode == "paused" or self.recall is not None:
+                return
+            self.recall = self.window.page_executor.submit(
+                self.history.recent, limit=1, final_only=self.mode == "final")
+            self.recall_timer.start(50)
+
+        def cancel_recall(self):
+            self.recall_timer.stop()
+            if self.recall is not None:
+                self.recall.cancel()
+                self.recall = None
+
+        def finish_recall(self):
+            if self.recall is None or not self.recall.done():
+                return
+            future = self.recall
+            self.cancel_recall()
+            try:
+                frames = future.result()
+            except (OSError, RuntimeError, ValueError, sqlite3.Error):
+                self.window.status.setText("Cannot read the bitmap archive")
+                self.show_history()
+                return
+            if frames:
+                self.popup.show_frame(frames[0], recalled=True)
+            else:
+                self.show_history()
 
         def quit_tray(self, checked=False):
             # An explicit GUI-thread exit must bypass hide-on-close windows.
@@ -781,6 +916,7 @@ def run_gui(args, owner=None):
                 self.resume_mode = mode
                 self.settings.setValue("popupResumeMode", mode)
             self.mode = mode
+            self.recall_action.setEnabled(mode != "paused")
             self.settings.setValue("popupMode", mode)
             for key, action in self.mode_actions.items():
                 action.setChecked(key == mode)
@@ -839,6 +975,7 @@ def run_gui(args, owner=None):
                                                                      final_only=self.mode == "final")
                     self.skipped += missed
                     if frames:
+                        self.cancel_recall()
                         self.dance.notify()
                     for frame in frames:
                         if len(self.pending) == self.pending.maxlen:
@@ -860,12 +997,14 @@ def run_gui(args, owner=None):
                     if self.mode != "paused" and candidates:
                         self.dance.notify()
                         # Archive all completed files; coalesce only presentation.
-                        self.last_notification = "asset"
                         title = "VibeFlow · Generated asset" if len(candidates) == 1 else "VibeFlow · New generated assets"
                         message = describe_asset(candidates[0])
                         if len(candidates) > 1:
                             message += f" (+{len(candidates)-1} more)"
-                        if QSystemTrayIcon.isSystemTrayAvailable():
+                        if self.popup.windows:
+                            self.popup.present_file(message)
+                        elif QSystemTrayIcon.isSystemTrayAvailable():
+                            self.last_notification = "asset"
                             self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 5000)
                         else:
                             self.window.status.setText(message)
@@ -1014,6 +1153,8 @@ def main(argv=None):
     parser.add_argument("--history-dir", type=Path, default=history_directory(), help="Private local PNG archive")
     parser.add_argument("--show-history", action="store_true", help="Open history on launch")
     parser.add_argument("--no-popups", action="store_true", help="Receive and archive without notifications")
+    parser.add_argument("--preview-latest", action="store_true",
+                        help="Preview the latest saved bitmap on launch, respecting the notification mode")
     parser.add_argument("--version", action="version", version=f"VibeFlow {__version__}")
     parser.add_argument("--check-runtime", action="store_true",
                         help="Check tray and socket dependencies without starting the tray")
