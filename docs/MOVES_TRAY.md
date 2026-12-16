@@ -45,7 +45,11 @@ actual IPC server. They should all appear in history, with image previews.
 
 ## Account-wide singleton and heartbeat
 
-The existing account-wide discovery directory also contains `tray.pid` (a
+Windows producers share the account's `%LOCALAPPDATA%\Temp\DanceFlow-IPC`
+folder. Update and restart the tray first so that it reads both the new
+folder and legacy producer records. See [Windows discovery](MOVES.md#windows-discovery-and-permissions).
+
+The original account-wide directory still contains `tray.pid` (a
 private JSON record containing the tray PID, process creation time, instance
 identity, endpoint and authentication token) and `tray-start.lock` (a separate
 OS-backed election lock managed by FileLock). Never manually remove the

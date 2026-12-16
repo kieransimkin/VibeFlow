@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
+
+- Share a single profile-local Windows connection folder across DanceFlow producers, including jobs that change their temporary paths. The updated tray also discovers earlier versions.
 
 - Always register producer sockets. Headless mode still suppresses tray autostart, and notification and event-type controls are unchanged.
 

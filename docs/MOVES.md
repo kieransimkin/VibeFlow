@@ -10,7 +10,7 @@ registers and an already running tray can discover and subscribe to it.
 
 | Platform | Endpoint | Discovery descriptor |
 |---|---|---|
-| Windows | `\\.\pipe\RasterMoves-<PID>` | `%LOCALAPPDATA%\RasterMoves\ipc\<PID>.json` |
+| Windows | `\\.\pipe\RasterMoves-<PID>` | `%LOCALAPPDATA%\Temp\DanceFlow-IPC\<PID>.json` |
 | Linux/macOS | `/tmp/rastermoves-<UID>/<PID>.sock` | `/tmp/rastermoves-<UID>/<PID>.json` |
 
 The Windows pipe name is in the machine-wide named pipe namespace; POSIX uses
@@ -29,6 +29,25 @@ Named producers use `<producer>-<PID>.json` and `<producer>-<PID>.sock`
 in the same registry (Windows named pipe: `\\.\pipe\<producer>-<PID>`).
 The optional descriptor fields `producer` and `capabilities` identify the
 producer and its supported groups. See [general asset transport](ASSETS.md).
+
+## Windows discovery and permissions
+
+All providers use the account's Local AppData known folder. Render jobs may
+change `TEMP`, `TMP` and `TMPDIR` without changing the producer directory.
+Each producer writes a unique temporary file and atomically renames it into
+place. Never share this directory across Windows accounts or copy descriptors.
+
+Upgrade the tray first and restart it once. Default discovery reads the new
+directory and the original `%LOCALAPPDATA%\RasterMoves\ipc` location.
+Calling `discover(directory)` scans only the supplied directory. Existing
+applications keep their loaded implementation until restarted.
+
+To check discovery from a producer environment without printing credentials,
+run `python -c "from danceflow_vibeflow.moves import discover; print(len(discover()))"`.
+For a restricted host, grant the same account access to the producer directory
+in its workspace policy. Test the named pipe separately. A visible descriptor
+does not confirm a subscription. Tray election still needs access to its
+original lock. No public directory or TCP fallback is used.
 
 ## Connect
 

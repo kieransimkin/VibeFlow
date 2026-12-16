@@ -23,7 +23,7 @@ import uuid
 from filelock import FileLock
 import psutil
 
-from .moves import _private_directory, registry_dir
+from .moves import _private_directory, election_dir
 from .temporary import allocate_file
 
 log = logging.getLogger(__name__)
@@ -58,7 +58,7 @@ def owner_alive(record):
 
 class Registry:
     def __init__(self, directory=None):
-        self.directory = Path(directory) if directory is not None else registry_dir()
+        self.directory = Path(directory) if directory is not None else election_dir()
         self.pidfile = self.directory / "tray.pid"
         self.lockfile = self.directory / "tray-start.lock"
 
