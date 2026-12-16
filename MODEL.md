@@ -9,3 +9,5 @@ Initial version 0.1.0 extracts RasterMoves' live bitmap IPC, history archive, wo
 ## Uncertainties and qualification
 
 The standalone package, platform tests and release definitions are prepared. The initial GitHub/PyPI publication and actual Windows/macOS/Linux native build qualification require the first remote CI run. The companion migration patch pins 0.1.0 and must not be merged until that exact release is verified. Do not turn this intended state into a claim of publication. Track evidence in MEMORY.md.
+
+Explicit GUI Quit actions exit the Qt event loop directly. History and workflow retain their ordinary hide-on-close behaviour when a tray is present. A running producer can elect a new tray after exit.

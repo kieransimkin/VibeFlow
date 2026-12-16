@@ -228,3 +228,7 @@ chunks use the same canvas and `tile_index`/`tile_count`; the last may have stag
 `final`. No protocol version bump is necessary; older clients ignore the new
 fields. No producer replay is added. Use a new run ID for a new generation, and
 start the tray before beginning a render or importing checked cached outputs.
+
+## Closing and quitting
+
+With a system tray, closing the history or workflow window hides it. To end the receiver, choose **Quit tray** in history or **Quit VibeFlow** in the icon menu. Both actions exit the GUI loop, run shutdown handlers and release the archive lock. An active producer may subsequently start a new receiver.

@@ -92,3 +92,5 @@ GPL-3.0-only; extracted from RasterMoves by Kieran Simkin. See [LICENSE](LICENSE
 ## CUE discoveries
 
 VibeFlow 0.2 adds a separate `cue` subscription over the same account-private IPC service. PixelCue and other producers can report measurements, model interpretations and discoveries without generating full bitmap attachments. Face CUEs can include a cropped JPEG and model-specific embedding or cluster centroid, displayed in discovery history and face notifications. The tray shows **Open CUE discoveries** and an independent CUE notification toggle. See [CUE protocol](docs/CUES.md) for producer API, limits and compatibility. Restart an older tray after upgrading; existing bitmap-only clients and producers remain compatible.
+
+Use **Quit tray** in bitmap history or **Quit VibeFlow** in the icon menu to exit, even with the workflow viewer open. Closing a window leaves the tray available when the desktop supports it.

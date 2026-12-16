@@ -352,7 +352,7 @@ def run_gui(args, owner=None):
             folder.clicked.connect(lambda: owner.open_path(owner.history.images))
             controls.addWidget(folder)
             quit_button = QPushButton("Quit tray")
-            quit_button.clicked.connect(owner.app.quit)
+            quit_button.clicked.connect(owner.quit_tray)
             controls.addWidget(quit_button)
             layout.addLayout(controls)
             splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -397,7 +397,7 @@ def run_gui(args, owner=None):
                 event.ignore()
                 self.hide()
             else:
-                self.owner.app.quit()
+                self.owner.quit_tray()
                 event.accept()
 
         def resizeEvent(self, event):
@@ -625,7 +625,7 @@ def run_gui(args, owner=None):
                 self.menu.addAction(action)
                 self.mode_actions[mode] = action
             self.menu.addSeparator()
-            self.menu.addAction("Quit VibeFlow", app.quit)
+            self.menu.addAction("Quit VibeFlow", self.quit_tray)
             self.tray.setContextMenu(self.menu)
             self.tray.activated.connect(self.activate)
             self.tray.messageClicked.connect(self.notification_clicked)
@@ -653,6 +653,11 @@ def run_gui(args, owner=None):
             self.poll_timer.start(400)
             self.show_timer.start(750)
             app.aboutToQuit.connect(self.close)
+
+        def quit_tray(self, checked=False):
+            # An explicit GUI-thread exit must bypass hide-on-close windows.
+            # aboutToQuit still drains the receiver and releases the tray.
+            self.app.exit(0)
 
         def notification_clicked(self):
             if self.last_notification == "asset":
