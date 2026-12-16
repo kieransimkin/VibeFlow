@@ -15,7 +15,7 @@ with producer/job identity and checksums. See [asset transport](ASSETS.md).
 Install the independent VibeFlow package:
 
 ```sh
-python -m pip install danceflow-vibeflow==0.3.0
+python -m pip install danceflow-vibeflow==0.3.2
 vibeflow
 ```
 
@@ -90,14 +90,26 @@ timeout. No automatic download or installation is performed.
   folder, notification mode and Quit. Clicking the icon opens history on
   desktops that deliver tray activation events.
 - A non-activating Qt popup displays the actual image thumbnail, stage, tile
-  number (when available), dimensions and PID. It normally appears near the
-  taskbar/menu bar. Click **View in history** to inspect the corresponding image,
+  number (when available), dimensions and PID. Click **View workflow** to inspect the corresponding image,
   **×** to dismiss the current popup or **Pause popups** to silence them.
 - **All bitmap notifications** is the default; **Final image notifications only**
   and **Pause notifications (keep receiving)** change the presentation, not the
   subscription or archive. The preference persists in Qt settings. The CLI
   supports `--show-history`, `--no-popups` and `--history-dir PATH`.
-- Each preview appears for up to five seconds; in a burst it may be replaced
+- On Windows, the card opens in the lower right of the pointer display's work
+  area. If the pointer cannot be located, the tray display and then the primary
+  display are the fallbacks. Bitmap and generated-file alerts have independent
+  15-second timers in one card. Hover to keep it open. **Open generated assets**
+  opens the file list. Two items shown together may come from different jobs.
+- The Windows tray checks its own window after 250 ms. If hidden or covered,
+  it tries the upper right once and checks again. **Last popup check** reports
+  the result. Visible means the card owned at least one of three sampled points.
+  The check takes no screenshots. A saved file or a visible sample cannot prove
+  that someone saw the notification.
+- Choose **Show latest bitmap** or start a stopped tray with `vibeflow --preview-latest`
+  to inspect the latest eligible archive entry. This respects pause and final-only
+  mode and adds no new entry. Ordinary startup skips historical alerts.
+- Other desktops retain five-second bitmap previews. In a burst a preview may be replaced
   by the next preview. The popup scheduler shows at most about 1.3 updates per
   second, retains at most 20 pending popup records, and coalesces older popup
   candidates during bursts. The history status reports coalesced previews.
