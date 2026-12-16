@@ -267,9 +267,14 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QComboBox
 from danceflow_vibeflow import moves_tray
 
-QSettings.setDefaultFormat(QSettings.Format.IniFormat)
-QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, sys.argv[2])
-settings = QSettings("RasterMoves", "BitmapTray")
+# The two-string Qt constructor still targets the live Windows registry
+# after setDefaultFormat. Use independent handles to a test-only INI file.
+from PySide6 import QtCore
+def test_settings(org, app):
+    assert (org, app) == ("RasterMoves", "BitmapTray")
+    return QSettings(str(Path(sys.argv[2]) / "tray.ini"), QSettings.Format.IniFormat)
+QtCore.QSettings = test_settings
+settings = test_settings("RasterMoves", "BitmapTray")
 settings.setValue("popupMode", "paused")
 settings.setValue("popupResumeMode", "final")
 settings.sync()
