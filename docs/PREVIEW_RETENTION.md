@@ -19,9 +19,11 @@ is always kept, even when that one image exceeds a custom smaller budget.
 Between passes the cache can temporarily exceed the target by a receipt burst.
 This changes saved preview history, not render cadence, the video or its source.
 
-Only FrameRudiments events with `operation=render`, `phase=render-frame`,
+Only FrameRudiments events with `phase=render-frame`,
 `stage=final`, a nonnegative integer `frame_index`, and full-canvas placement
-qualify. Registered workflow images never qualify. Generated artwork, zoom
+qualify. Job labels such as `bitmap`, `cli` or `render` do not change this
+classification; older producers use all of these. Registered workflow images
+never qualify. Generated artwork, zoom
 tiles, workflow fragments, arbitrary file attachments, finished videos, CUEs
 and Pondles remain persistent and are not included in this cache budget.
 Those other archives still need their own storage planning.

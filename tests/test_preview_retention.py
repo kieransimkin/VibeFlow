@@ -30,6 +30,14 @@ def test_automatic_receipt_thins_frames_and_keeps_latest(tmp_path):
     assert r.History(tmp_path).stats() == history.stats()
 
 
+@pytest.mark.parametrize("operation", ["bitmap", "cli", "julia-animation"])
+def test_legacy_and_custom_job_labels_still_bound_video_frames(tmp_path, operation):
+    history = r.History(tmp_path)
+    for index in range(8):
+        preview(history, index, operation=operation)
+    assert indices(history) == [0, 7]
+
+
 def test_preview_budget_across_jobs_keeps_newest_even_if_oversized(tmp_path):
     history = r.History(tmp_path)
     frames = [preview(history, index, job_id=str(index)) for index in range(7)]
