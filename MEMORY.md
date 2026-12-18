@@ -1,5 +1,15 @@
 # Development memory
 
+## Render-preview storage (2026-12-18)
+
+A receiver archived one full PNG per final video frame without eviction.
+The retention policy now classifies only explicit full-canvas render-frame
+events as disposable previews, keeps sparse checkpoints and the newest frame,
+and evicts older previews against a shared budget. Generated image and file
+archives stay persistent. Index/path/length checks and interrupted-prune
+reconciliation protect unrelated files. Synthetic safety tests and a measured
+model-free example accompany the policy; native runtime adoption is separate.
+
 ## Popup delivery (2026-12-16)
 
 A bitmap and a generated file could be archived together while a five-second preview went unseen. The Windows tray now presents both channels on one card, tests its position once after showing and allows manual recall. The archive and transport stay unchanged. Offscreen tests simulate display selection and occlusion. Interactive Windows acceptance remains separate.

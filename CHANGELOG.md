@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3
+
+- Automatically thin disposable full video-frame previews and cap their shared cache at 512 MiB. Clean existing previews at receiver startup, during receipt and periodically; preserve generated artwork, workflow images and all file assets.
+- Add a tray-process budget setting and explicit opt-out, safe path/length checks, locked-file retry and interrupted-cleanup index recovery. No render, source media or wire-schema change is required.
+
 ## 0.3.2
 
 - Show Windows bitmap and generated-file alerts together on the pointer display for 15 seconds. Check visibility and reposition once if hidden or covered.
