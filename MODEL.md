@@ -2,6 +2,13 @@
 
 ## Observed state
 
+The 0.3.3 candidate bounds explicitly identified full video-frame previews.
+Receipt thins older frames and caps their shared cache; receiver startup and
+periodic maintenance handle existing history. Artwork, workflow image trees,
+asset attachments, CUEs and Pondles are excluded. See the synthetic measurement
+and safety contract in docs/PREVIEW_RETENTION.md. Release and desktop deployment
+must be verified separately.
+
 The 0.3.2 desktop UI samples its own Windows popup after display. A positive check means the window occupied at least one of three test points at that instant. Archive acknowledgement, window visibility and human observation remain separate.
 
 The 0.3.1 candidate separates transient Windows producer descriptors from persistent tray election state. The tray reads both generations. Registration is per producer and PID. Receipt still depends on a successful authenticated pipe connection.

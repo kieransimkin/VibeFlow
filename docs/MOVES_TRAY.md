@@ -15,7 +15,7 @@ with producer/job identity and checksums. See [asset transport](ASSETS.md).
 Install the independent VibeFlow package:
 
 ```sh
-python -m pip install danceflow-vibeflow==0.3.2
+python -m pip install danceflow-vibeflow==0.3.3
 vibeflow
 ```
 
@@ -136,8 +136,9 @@ with a `tray/` suffix (for example `%LOCALAPPDATA%\\RasterMoves\\tray` on Window
 `images/<instance-id>/<sequence>.png` directory/file, independent of PID reuse.
 `history.sqlite3` contains the metadata index. Only one tray runs per account, irrespective of the selected archive. A custom directory must be private to the current account.
 
-There is no automatic eviction: monitor disk usage, especially when monitoring
-many large tiles. To start a fresh archive, quit the tray and move the entire
+Full video-frame previews have [automatic bounded retention](PREVIEW_RETENTION.md)
+with a default 512 MiB cache. Artwork, tiles, workflow images and file assets
+are preserved; monitor their disk usage separately. To start a fresh archive, quit the tray and move the entire
 archive directory (including SQLite files and `images/`) to a safe location, or
 choose a new `--history-dir`. Do not delete individual images while a tray is
 running if you want its index to remain complete. Windows profile permissions
