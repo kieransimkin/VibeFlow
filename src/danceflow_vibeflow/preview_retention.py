@@ -24,7 +24,7 @@ def preview_budget() -> int:
 
 def is_render_preview(m: dict) -> bool:
     """Require the precise full-frame video event, not a final generated image."""
-    return (m.get("producer") == "FrameRudiments" and m.get("operation") == "render"
+    return (m.get("producer") == "FrameRudiments"
             and m.get("phase") == "render-frame" and m.get("stage") == "final"
             and type(m.get("frame_index")) is int and m["frame_index"] >= 0
             and not m.get("workflow") and not m.get("workflow_role")
