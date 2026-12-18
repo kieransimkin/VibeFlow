@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Point the package homepage at the VibeFlow project guide.
+
 ## 0.3.3
 
 - Automatically thin disposable full video-frame previews and cap their shared cache at 512 MiB. Clean existing previews at receiver startup, during receipt and periodically; preserve generated artwork, workflow images and all file assets.

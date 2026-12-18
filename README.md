@@ -11,7 +11,7 @@ The app and repository are named **VibeFlow**. The Python distribution is `dance
 After the initial release is verified:
 
 ```sh
-python -m pip install danceflow-vibeflow==0.3.3
+python -m pip install danceflow-vibeflow==0.3.4
 vibeflow
 ```
 
