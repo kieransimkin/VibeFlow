@@ -19,6 +19,7 @@ from .moves_composite import Tree, compose, group_key
 from .asset_ui import describe_asset, make_asset_window
 from .cues import decode_face_embedding, decode_face_preview
 from .pondle_ui import describe_pondle, make_pondle_window
+from .potbot_approvals import ApprovalPoller, REVIEW_URL
 
 
 def describe(frame: Frame) -> str:
@@ -583,6 +584,9 @@ def run_gui(args, owner=None):
             newest.clicked.connect(self.show_cues)
             cue_layout.addWidget(newest)
             self.cue_notifications = self.settings.value("cueNotifications", True, type=bool)
+            self.approval_notifications = self.settings.value("potbotApprovalNotifications", True, type=bool)
+            self.approval_poller = ApprovalPoller()
+            self.approval_popup = None
             self.cue_last_popup = 0.0
             self.cue_pending = None
             self.cue_pending_count = 0
@@ -603,6 +607,11 @@ def run_gui(args, owner=None):
             self.menu.addAction("Open bitmap history", self.show_history)
             self.menu.addAction("Open CUE discoveries", self.show_cues)
             self.menu.addAction("Open Pondles", lambda: self.pondle_window.focus())
+            self.menu.addAction("Open Potbot approvals", self.open_potbot_approvals)
+            approval_toggle = self.menu.addAction("Potbot approval prompts")
+            approval_toggle.setCheckable(True)
+            approval_toggle.setChecked(self.approval_notifications)
+            approval_toggle.toggled.connect(self.set_approval_notifications)
             pondle_toggle = self.menu.addAction("Pondle notifications")
             pondle_toggle.setCheckable(True)
             pondle_toggle.setChecked(self.pondle_notifications)
@@ -654,7 +663,47 @@ def run_gui(args, owner=None):
             self.show_timer.start(750)
             app.aboutToQuit.connect(self.close)
 
+        def open_potbot_approvals(self):
+            # Fixed local review destination; never a CUE-supplied URL or decision.
+            QDesktopServices.openUrl(QUrl(REVIEW_URL))
+
+        def set_approval_notifications(self, enabled):
+            self.approval_notifications = enabled
+            self.settings.setValue("potbotApprovalNotifications", enabled)
+            if not enabled and self.approval_popup is not None:
+                self.approval_popup.close()
+
+        def prompt_potbot_approval(self, notice):
+            message = (f"{notice.count} pending Potbot approval(s): "
+                       f"{notice.browsers} browser, {notice.tools} tested tool. "
+                       "Review the exact scope in Potbot before approving or declining.")
+            if self.approval_popup is not None and self.approval_popup.isVisible():
+                self.approval_popup.setText(message)
+                return
+            dialog = QMessageBox()
+            dialog.setWindowTitle("Potbot requires your approval")
+            dialog.setTextFormat(Qt.TextFormat.PlainText)
+            dialog.setText(message)
+            dialog.setIcon(QMessageBox.Icon.Question)
+            review = dialog.addButton("Review approvals", QMessageBox.ButtonRole.AcceptRole)
+            later = dialog.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+            dialog.setDefaultButton(later)
+            self.approval_popup = dialog
+            def finished(_):
+                if dialog.clickedButton() == review:
+                    self.open_potbot_approvals()
+                self.approval_popup = None
+                dialog.deleteLater()
+            dialog.finished.connect(finished)
+            dialog.open()
+            self.last_notification = "potbot-approval"
+            self.tray.showMessage("Potbot approval required", f"{notice.count} pending request(s). Click to review.",
+                                  QSystemTrayIcon.MessageIcon.Information, 5000)
+
         def notification_clicked(self):
+            if self.last_notification == "potbot-approval":
+                self.open_potbot_approvals()
+                return
             if self.last_notification == "asset":
                 self.asset_window.focus()
             elif self.last_notification == "pondle":
@@ -813,6 +862,9 @@ def run_gui(args, owner=None):
                 self.show_history()
 
         def poll(self):
+            approval = self.approval_poller.poll(self.approval_notifications)
+            if approval is not None:
+                self.prompt_potbot_approval(approval)
             state = self.receiver.status()
             text = ("Connected PIDs: " + ", ".join(map(str, state.pids)) if state.pids else
                     "Waiting for VibeFlow producers…")
@@ -922,6 +974,9 @@ def run_gui(args, owner=None):
             self.popup.show_frame(frame, len(self.pending))
 
         def close(self):
+            self.approval_poller.close()
+            if self.approval_popup is not None:
+                self.approval_popup.close()
             self.dance.stop()
             self.poll_timer.stop()
             self.show_timer.stop()
