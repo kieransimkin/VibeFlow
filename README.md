@@ -11,13 +11,18 @@ The app and repository are named **VibeFlow**. The Python distribution is `dance
 After the initial release is verified:
 
 ```sh
-python -m pip install danceflow-vibeflow==0.3.0
+python -m pip install danceflow-vibeflow==0.3.3
 vibeflow
 ```
 
 Use `python -m danceflow_vibeflow` as an alternative. For development: `python -m pip install -e '.[dev]'`. For native builds, download the corresponding Windows ZIP, macOS app tar.gz or Linux tar.gz from GitHub Releases, extract the entire archive, and launch VibeFlow. The packages are portable; macOS is ad-hoc signed, not notarized, and Windows is unsigned. Linux requires a compatible Qt desktop and system libraries. No model download is required.
 
 ## Generated assets from FrameRudiments and other producers
+
+Video-frame previews now have automatic cleanup: selected frames are kept in
+a shared 512 MiB cache, including cleanup of older history on tray startup.
+Generated artwork, workflow images and finished videos remain persistent.
+See [retention, configuration and measured example](docs/PREVIEW_RETENTION.md).
 
 VibeFlow 0.2.0 discovers independent named producer sockets in addition to the
 legacy RasterMoves socket. FrameRudiments streams generated frames through
@@ -43,11 +48,15 @@ No provider prompts, hidden thought traces, or execution authority are carried.
 See [Pondle protocol and privacy](docs/PONDLES.md). Upgrade/restart the tray to
 receive Pondles; older producers and their existing groups remain compatible.
 
+On Windows, bitmap and file alerts share a 15-second card on the screen under the pointer. Hover to keep it open. The tray menu reports the last visibility check. Choose **Show latest bitmap** to reopen a missed image without adding it to history again. See [popup behaviour and troubleshooting](docs/MOVES_TRAY.md#notifications-and-history).
+
 In the tray menu, select **Pause notifications (keep receiving)** to mute popups while still archiving events. Click the checked item again to resume the previous notification mode (**All asset and bitmap notifications** or **Final outputs only**).
 
 ## RasterMoves integration and migration
 
-RasterMoves imports the exact released Python package and starts the process-local IPC service at CLI/GUI startup or its first library bitmap operation. All producers share the existing account-wide tray election lock, PID file, authenticated heartbeat and history archive. The existing `moves` schema 1, discovery paths, Windows named-pipe names, Unix sockets, Qt preferences and SQLite history are unchanged. The old RasterMoves tray can coexist during migration without spawning a duplicate; quit it after stopping old producers, then start VibeFlow. Existing `rastermoves.moves` imports continue to work through a compatibility module alias. The new public producer API is `danceflow_vibeflow.moves`.
+RasterMoves imports the exact released Python package and starts the process-local IPC service at CLI/GUI startup or its first library bitmap operation. All producers share the existing account-wide tray election lock, PID file, authenticated heartbeat and history archive. The existing `moves` schema 1, Windows named-pipe names, Unix sockets, Qt preferences and SQLite history are unchanged. The old RasterMoves tray can coexist during migration without spawning a duplicate; quit it after stopping old producers, then start VibeFlow. Existing `rastermoves.moves` imports continue to work through a compatibility module alias. The new public producer API is `danceflow_vibeflow.moves`.
+
+On Windows, upgrade and restart the tray first. From 0.3.1 all new providers share `%LOCALAPPDATA%\Temp\DanceFlow-IPC` for connection files. Each app instance owns a separate file. The updated tray still finds older producers in their original folder. The tray lock, history and settings stay in place. See [discovery and permissions](docs/MOVES.md).
 
 No PID file means launch a detached VibeFlow. A missed heartbeat for over 60 seconds causes a process-identity check; only a dead/reused PID can be replaced. The running tray is independent of producer lifetimes. Set `VIBEFLOW_EXECUTABLE` to an absolute native VibeFlow executable if preferred. `VIBEFLOW_AUTOSTART=0` prevents headless producers from launching the tray but never disables their own local sockets. The legacy tray-autostart alias `RASTERMOVES_TRAY_AUTOSTART=0` is still supported. The obsolete `VIBEFLOW_MOVES` and `RASTERMOVES_MOVES` settings are ignored. A newly launched tray may miss early frames because discovery is asynchronous and the protocol has no replay.
 
@@ -90,3 +99,5 @@ GPL-3.0-only; extracted from RasterMoves by Kieran Simkin. See [LICENSE](LICENSE
 ## CUE discoveries
 
 VibeFlow 0.2 adds a separate `cue` subscription over the same account-private IPC service. PixelCue and other producers can report measurements, model interpretations and discoveries without generating full bitmap attachments. Face CUEs can include a cropped JPEG and model-specific embedding or cluster centroid, displayed in discovery history and face notifications. The tray shows **Open CUE discoveries** and an independent CUE notification toggle. See [CUE protocol](docs/CUES.md) for producer API, limits and compatibility. Restart an older tray after upgrading; existing bitmap-only clients and producers remain compatible.
+
+Use **Quit tray** in bitmap history or **Quit VibeFlow** in the icon menu to exit, even with the workflow viewer open. Closing a window leaves the tray available when the desktop supports it.

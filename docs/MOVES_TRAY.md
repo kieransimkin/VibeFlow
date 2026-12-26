@@ -15,7 +15,7 @@ with producer/job identity and checksums. See [asset transport](ASSETS.md).
 Install the independent VibeFlow package:
 
 ```sh
-python -m pip install danceflow-vibeflow==0.3.0
+python -m pip install danceflow-vibeflow==0.3.3
 vibeflow
 ```
 
@@ -45,7 +45,11 @@ actual IPC server. They should all appear in history, with image previews.
 
 ## Account-wide singleton and heartbeat
 
-The existing account-wide discovery directory also contains `tray.pid` (a
+Windows producers share the account's `%LOCALAPPDATA%\Temp\DanceFlow-IPC`
+folder. Update and restart the tray first so that it reads both the new
+folder and legacy producer records. See [Windows discovery](MOVES.md#windows-discovery-and-permissions).
+
+The original account-wide directory still contains `tray.pid` (a
 private JSON record containing the tray PID, process creation time, instance
 identity, endpoint and authentication token) and `tray-start.lock` (a separate
 OS-backed election lock managed by FileLock). Never manually remove the
@@ -86,14 +90,26 @@ timeout. No automatic download or installation is performed.
   folder, notification mode and Quit. Clicking the icon opens history on
   desktops that deliver tray activation events.
 - A non-activating Qt popup displays the actual image thumbnail, stage, tile
-  number (when available), dimensions and PID. It normally appears near the
-  taskbar/menu bar. Click **View in history** to inspect the corresponding image,
+  number (when available), dimensions and PID. Click **View workflow** to inspect the corresponding image,
   **×** to dismiss the current popup or **Pause popups** to silence them.
 - **All bitmap notifications** is the default; **Final image notifications only**
   and **Pause notifications (keep receiving)** change the presentation, not the
   subscription or archive. The preference persists in Qt settings. The CLI
   supports `--show-history`, `--no-popups` and `--history-dir PATH`.
-- Each preview appears for up to five seconds; in a burst it may be replaced
+- On Windows, the card opens in the lower right of the pointer display's work
+  area. If the pointer cannot be located, the tray display and then the primary
+  display are the fallbacks. Bitmap and generated-file alerts have independent
+  15-second timers in one card. Hover to keep it open. **Open generated assets**
+  opens the file list. Two items shown together may come from different jobs.
+- The Windows tray checks its own window after 250 ms. If hidden or covered,
+  it tries the upper right once and checks again. **Last popup check** reports
+  the result. Visible means the card owned at least one of three sampled points.
+  The check takes no screenshots. A saved file or a visible sample cannot prove
+  that someone saw the notification.
+- Choose **Show latest bitmap** or start a stopped tray with `vibeflow --preview-latest`
+  to inspect the latest eligible archive entry. This respects pause and final-only
+  mode and adds no new entry. Ordinary startup skips historical alerts.
+- Other desktops retain five-second bitmap previews. In a burst a preview may be replaced
   by the next preview. The popup scheduler shows at most about 1.3 updates per
   second, retains at most 20 pending popup records, and coalesces older popup
   candidates during bursts. The history status reports coalesced previews.
@@ -120,8 +136,9 @@ with a `tray/` suffix (for example `%LOCALAPPDATA%\\RasterMoves\\tray` on Window
 `images/<instance-id>/<sequence>.png` directory/file, independent of PID reuse.
 `history.sqlite3` contains the metadata index. Only one tray runs per account, irrespective of the selected archive. A custom directory must be private to the current account.
 
-There is no automatic eviction: monitor disk usage, especially when monitoring
-many large tiles. To start a fresh archive, quit the tray and move the entire
+Full video-frame previews have [automatic bounded retention](PREVIEW_RETENTION.md)
+with a default 512 MiB cache. Artwork, tiles, workflow images and file assets
+are preserved; monitor their disk usage separately. To start a fresh archive, quit the tray and move the entire
 archive directory (including SQLite files and `images/`) to a safe location, or
 choose a new `--history-dir`. Do not delete individual images while a tray is
 running if you want its index to remain complete. Windows profile permissions
@@ -224,3 +241,7 @@ chunks use the same canvas and `tile_index`/`tile_count`; the last may have stag
 `final`. No protocol version bump is necessary; older clients ignore the new
 fields. No producer replay is added. Use a new run ID for a new generation, and
 start the tray before beginning a render or importing checked cached outputs.
+
+## Closing and quitting
+
+With a system tray, closing the history or workflow window hides it. To end the receiver, choose **Quit tray** in history or **Quit VibeFlow** in the icon menu. Both actions exit the GUI loop, run shutdown handlers and release the archive lock. An active producer may subsequently start a new receiver.

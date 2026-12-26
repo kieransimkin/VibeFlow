@@ -21,6 +21,7 @@ from .cues import GROUP as CUE_GROUP, validated_cue
 from .pondles import GROUP as PONDLE_GROUP, validated_pondle
 from .moves_workflow import ROLES, checked_workflow
 from .temporary import allocate_file
+from .preview_retention import is_render_preview, preview_budget, prune
 
 log = logging.getLogger(__name__)
 # 64 MP RGBA (the normal producer limit) fits comfortably; do not accept an
@@ -135,7 +136,8 @@ class History:
 
     Writes are serialized; files are committed before acknowledgement. A crash
     between file rename and SQLite commit can leave an unindexed PNG (a retry
-    of that event safely replaces it). No automatic deletion of received images.
+    of that event safely replaces it). Disposable video previews have bounded
+    retention; generated artwork, workflow images and file assets are preserved.
     """
     def __init__(self, root: Path):
         self.root = Path(root).expanduser().absolute()
@@ -147,6 +149,9 @@ class History:
         if self.db.is_symlink():
             raise OSError("History database must not be a symbolic link")
         self._lock = threading.Lock()
+        self.preview_bytes = preview_budget()
+        self._preview_count = self._preview_pending_bytes = 0
+        self.retention_error = None
         with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""CREATE TABLE IF NOT EXISTS frames (
@@ -169,6 +174,9 @@ class History:
                        "json_extract(metadata, '$.workflow.id'), json_extract(metadata, '$.workflow.node'), id)")
             db.execute("CREATE INDEX IF NOT EXISTS job_lookup ON frames(instance_id, "
                        "json_extract(metadata, '$.job_id'), id)")
+            db.execute("CREATE INDEX IF NOT EXISTS render_preview_lookup ON frames(id) "
+                       "WHERE json_extract(metadata,'$.producer')='FrameRudiments' "
+                       "AND json_extract(metadata,'$.phase')='render-frame'")
         # The parent is already private; also limit the database itself on Unix.
         if os.name != "nt":
             self.db.chmod(0o600)
@@ -186,6 +194,33 @@ class History:
         return Frame(row[0], row[1], json.loads(row[2]), self.root / row[3], row[4])
 
     def put(self, record, metadata, payload) -> Frame:
+        frame = self._put(record, metadata, payload)
+        if self.preview_bytes and is_render_preview(frame.metadata):
+            with self._lock:
+                self._preview_count += 1
+                self._preview_pending_bytes += len(payload)
+                due = self._preview_count >= 8 or self._preview_pending_bytes >= 64 * 1024**2
+                if due:
+                    self._preview_count = self._preview_pending_bytes = 0
+            if due:
+                try:
+                    self.prune_render_previews()
+                except (OSError, sqlite3.Error, ValueError) as exc:
+                    # The received frame is committed; do not turn housekeeping
+                    # failure into a false negative transport acknowledgement.
+                    self.retention_error = f"Preview cleanup failed ({type(exc).__name__})"
+                    log.warning(self.retention_error)
+        return frame
+
+    def prune_render_previews(self):
+        with self._lock:
+            result = prune(self)
+        self.retention_error = "Preview cleanup has locked or changed files" if result.failed else None
+        if result.removed:
+            log.info("Preview cleanup removed %s cached frames (%s bytes)", result.removed, result.bytes_removed)
+        return result
+
+    def _put(self, record, metadata, payload) -> Frame:
         clean = validated_event(record, metadata, payload)
         instance, sequence = clean["instance_id"], clean["sequence"]
         directory = self.images / instance
@@ -302,7 +337,8 @@ class History:
     def since(self, cursor: int, *, limit=20, final_only=False) -> tuple[int, list[Frame], int]:
         """Take newest notification candidates, with explicit overflow count.
 
-        Archive rows are never dropped; skip only popup animations on bursts.
+        Popup coalescing itself drops no archive rows. Render-preview retention
+        is separate and may remove older disposable frames.
         All queries share a read snapshot to avoid advancing past unseen rows.
         """
         limit = max(1, min(int(limit), 500))
@@ -547,6 +583,7 @@ class Receiver:
         tasks = {}
         retry = {}
         failures = {}
+        maintenance_due = 0.0
 
         async def connect(record, key):
             def update(rec, up):
@@ -567,6 +604,14 @@ class Receiver:
 
         try:
             while not self._stop.is_set():
+                if time.monotonic() >= maintenance_due:
+                    try:
+                        await asyncio.to_thread(self.history.prune_render_previews)
+                        if self.history.retention_error:
+                            self._report(self.history.retention_error)
+                    except (OSError, sqlite3.Error, ValueError) as exc:
+                        self._report(f"Preview cleanup failed ({type(exc).__name__})")
+                    maintenance_due = time.monotonic() + 60
                 try:
                     records = {r["instance_id"]: r for r in discover(self.registry)
                                if HEX_ID.fullmatch(r["instance_id"])}

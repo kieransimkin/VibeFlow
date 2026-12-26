@@ -43,12 +43,23 @@ _named_services = {}
 _named_failed = set()
 
 
-def registry_dir() -> Path:
-    """A stable machine-local, per-account discovery directory (not project-local)."""
+def election_dir() -> Path:
+    """Preserve the single tray lock and allow discovery of older producers."""
     if os.name == "nt":
         from platformdirs import user_data_dir
         return Path(user_data_dir("RasterMoves", appauthor=False)) / "ipc"
     return Path("/tmp") / f"rastermoves-{os.getuid()}"
+
+
+def registry_dir() -> Path:
+    """Account-wide producer directory, independent of job-specific TEMP/TMP."""
+    if os.name != "nt":
+        return election_dir()
+    from platformdirs import user_data_dir
+    parent = Path(user_data_dir(appname=None, appauthor=False)) / "Temp"
+    if not parent.is_absolute() or (parent.exists() and not ordinary_directory(parent)):
+        raise OSError("Expected an ordinary local profile Temp folder")
+    return parent / "DanceFlow-IPC"
 
 
 def producer_name(value: str) -> str:
@@ -88,7 +99,22 @@ def discover(directory: Path | None = None) -> list[dict]:
     Stale descriptors after a crash are harmless; do not trust a PID alone.
     Tokens must never be logged or copied into a report.
     """
-    directory = directory or registry_dir()
+    if directory is not None:
+        return _discover_in(directory)
+    # Upgraded trays can receive from pinned pre-migration producers. Do not
+    # copy credentials, write legacy files, or merge an explicit test registry.
+    current = registry_dir()
+    legacy = election_dir()
+    found = _discover_in(current)
+    if current != legacy:
+        try:
+            found.extend(_discover_in(legacy))
+        except OSError:
+            pass  # Legacy storage may be inaccessible to restricted accounts.
+    return found
+
+
+def _discover_in(directory: Path) -> list[dict]:
     if not directory.exists():
         return []
     _private_directory(directory)
@@ -518,7 +544,8 @@ def ensure_service(*, producer="RasterMoves") -> MovesService | None:
             if os.environ.get("VIBEFLOW_AUTOSTART") != "0" and os.environ.get("RASTERMOVES_TRAY_AUTOSTART") != "0":
                 try:
                     from .moves_supervisor import TrayMonitor
-                    service.tray_monitor = TrayMonitor(service.directory).start()
+                    directory = election_dir() if service.directory == registry_dir() else service.directory
+                    service.tray_monitor = TrayMonitor(directory).start()
                 except Exception as exc:
                     log.warning("Tray supervision unavailable (%s); production continues", type(exc).__name__)
             return service
@@ -527,7 +554,9 @@ def ensure_service(*, producer="RasterMoves") -> MovesService | None:
                 _failed = True
             else:
                 _named_failed.add(producer)
-            log.warning("%s IPC unavailable (%s); production continues", producer, type(exc).__name__)
+            cause = exc.__cause__ or exc
+            log.warning("%s IPC startup failed (%s). Check producer folder and local transport access.",
+                        producer, type(cause).__name__)
             return None
 
 
