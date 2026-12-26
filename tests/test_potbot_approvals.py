@@ -85,3 +85,33 @@ def test_native_review_request_is_focus_only_and_async(monkeypatch):
         app.processEvents()
         time.sleep(.005)
     assert results == [False]
+
+def test_new_notice_prefers_native_confirmation_without_toast(monkeypatch):
+    import ast
+    import inspect
+    from pathlib import Path
+    from types import SimpleNamespace
+    from danceflow_vibeflow import potbot_approvals as review
+    import danceflow_vibeflow.moves_tray as tray
+
+    source = Path(inspect.getfile(tray)).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                  and n.name == "prompt_potbot_approval")
+    namespace = {"__package__": "danceflow_vibeflow"}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), "<tray-notice>", "exec"), namespace)
+    callbacks = []
+    fallback = []
+    monkeypatch.setattr(review, "request_native_review", lambda parent, done: callbacks.append(done))
+    owner = SimpleNamespace(app=object(), approval_notifications=True,
+                            prompt_potbot_approval_fallback=fallback.append)
+    send=namespace["prompt_potbot_approval"]
+    n=notice()
+    send(owner,n)
+    send(owner,n)
+    assert len(callbacks)==1 and not fallback
+    callbacks.pop()(True)
+    assert not fallback
+    send(owner,n)
+    callbacks.pop()(False)
+    assert fallback==[n]

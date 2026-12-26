@@ -832,6 +832,21 @@ def run_gui(args, owner=None):
                 self.approval_popup.close()
 
         def prompt_potbot_approval(self, notice):
+            # A native review request is not a decision. Prefer delivering it
+            # immediately instead of relying on Windows toast click callbacks.
+            from .potbot_approvals import request_native_review
+            if getattr(self, "_approval_review_pending", False):
+                return
+            self._approval_review_pending = True
+
+            def delivered(ok):
+                self._approval_review_pending = False
+                if not ok and self.approval_notifications:
+                    self.prompt_potbot_approval_fallback(notice)
+
+            request_native_review(self.app, delivered)
+
+        def prompt_potbot_approval_fallback(self, notice):
             message = (f"{notice.count} pending Potbot approval(s): "
                        f"{notice.browsers} browser, {notice.tools} tested tool. "
                        "Review the exact scope in Potbot before approving or declining.")
@@ -853,7 +868,10 @@ def run_gui(args, owner=None):
                 self.approval_popup = None
                 dialog.deleteLater()
             dialog.finished.connect(finished)
+            dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
             dialog.open()
+            dialog.raise_()
+            dialog.activateWindow()
             self.last_notification = "potbot-approval"
             self.tray.showMessage("Potbot approval required", f"{notice.count} pending request(s). Click to review.",
                                   QSystemTrayIcon.MessageIcon.Information, 5000)
