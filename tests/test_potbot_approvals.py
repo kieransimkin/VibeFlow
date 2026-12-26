@@ -41,3 +41,47 @@ def test_one_prompt_per_current_set_and_no_false_clear():
     assert tracker.observe(second)==second
     assert tracker.observe(notice(count=0,browserCount=0,toolCount=0)) is None
     assert tracker.observe(second)==second
+
+def test_native_review_request_is_focus_only_and_async(monkeypatch):
+    import time
+    from uuid import uuid4
+    from PySide6.QtCore import QCoreApplication, QObject, QTimer
+    from PySide6.QtNetwork import QLocalServer
+    from danceflow_vibeflow import potbot_approvals as review
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    parent = QObject()
+    name = "vibeflow-test-" + uuid4().hex
+    monkeypatch.setattr(review, "REVIEW_SOCKET", name)
+    results = []
+    received = []
+    server = QLocalServer(parent)
+    assert server.listen(name)
+
+    def accept():
+        socket = server.nextPendingConnection()
+        def read():
+            if socket.bytesAvailable() < len(b"review-v1\n"):
+                return
+            received.append(bytes(socket.readAll()))
+            socket.write(b"ok\n")
+            socket.flush()
+        socket.readyRead.connect(read)
+        read()
+
+    server.newConnection.connect(accept)
+    review.request_native_review(parent, results.append)
+    deadline = time.monotonic() + 3
+    while not results and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(.005)
+    assert results == [True]
+    assert received == [b"review-v1\n"]
+    server.close()
+    results.clear()
+    review.request_native_review(parent, results.append)
+    deadline = time.monotonic() + 3
+    while not results and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(.005)
+    assert results == [False]

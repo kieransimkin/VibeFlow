@@ -28,7 +28,7 @@ def describe(frame: Frame) -> str:
     if "tile_index" in m and "tile_count" in m:
         stage += f" {m['tile_index']}/{m['tile_count']}"
     title = m.get("workflow", {}).get("title")
-    return (f"{title} · " if title else "") + f"{stage} · {m['width']} × {m['height']} · {m.get('producer', 'RasterMoves')} PID {m['pid']}"
+    return (f"{title} Â· " if title else "") + f"{stage} Â· {m['width']} Ã— {m['height']} Â· {m.get('producer', 'RasterMoves')} PID {m['pid']}"
 
 
 def details(frame: Frame) -> str:
@@ -38,9 +38,9 @@ def details(frame: Frame) -> str:
     model = m.get("model_id", "")
     x, y, w, h = m["rect"]
     cw, ch = m["canvas"]
-    return (f"{when} · #{m['sequence']} · {operation}" + (f" · {model}" if model else "") +
-            f"\nPosition: {x}, {y} · {w} × {h} on {cw} × {ch}" +
-            (f" · attempt {m['attempt']}" if "attempt" in m else ""))
+    return (f"{when} Â· #{m['sequence']} Â· {operation}" + (f" Â· {model}" if model else "") +
+            f"\nPosition: {x}, {y} Â· {w} Ã— {h} on {cw} Ã— {ch}" +
+            (f" Â· attempt {m['attempt']}" if "attempt" in m else ""))
 
 
 # Keep PySide6 out of CLI/model imports and allow --help without the tray extra.
@@ -154,11 +154,11 @@ def run_gui(args, owner=None):
             layout = QVBoxLayout(self)
             layout.setContentsMargins(13, 12, 13, 12)
             top = QHBoxLayout()
-            name = text_label("VIBEFLOW  ·  LIVE BITMAP")
+            name = text_label("VIBEFLOW  Â·  LIVE BITMAP")
             name.setStyleSheet("font-weight: bold; color: #9fd9ee; font-size: 11px;")
             self.heading = name
             top.addWidget(name, 1)
-            close = QPushButton("×")
+            close = QPushButton("Ã—")
             close.setFixedWidth(28)
             close.clicked.connect(self.dismiss)
             top.addWidget(close)
@@ -226,16 +226,16 @@ def run_gui(args, owner=None):
                                           frame.metadata.get("workflow_role") in {"output", "cached"}) else read_preview)
 
         def present(self, frame, backlog, pix, *, recalled=False):
-            self.heading.setText("VIBEFLOW  ·  SAVED BITMAP" if recalled else "VIBEFLOW  ·  LIVE BITMAP")
+            self.heading.setText("VIBEFLOW  Â·  SAVED BITMAP" if recalled else "VIBEFLOW  Â·  LIVE BITMAP")
             self.frame = frame
             self.frame_id = frame.id
             if pix.isNull():
-                self.preview.setText("Preview unavailable — original saved")
+                self.preview.setText("Preview unavailable â€” original saved")
             else:
                 self.preview.setPixmap(pix)
             self.title.setText(describe(frame))
-            suffix = f" · {backlog} more archived" if backlog else ""
-            self.info.setText(f"#{frame.metadata['sequence']} · {frame.metadata.get('phase', frame.metadata['operation'])}" + suffix)
+            suffix = f" Â· {backlog} more archived" if backlog else ""
+            self.info.setText(f"#{frame.metadata['sequence']} Â· {frame.metadata.get('phase', frame.metadata['operation'])}" + suffix)
             self.timer.start(15000 if self.windows else 5000)
             self.display()
 
@@ -243,7 +243,7 @@ def run_gui(args, owner=None):
             # Files and bitmaps arrive independently. Keep separate actions and
             # expiry times so neither channel can cover or displace the other.
             self.file_label.setText(self.file_label.fontMetrics().elidedText(
-                "File · " + " ".join(message.split()), Qt.TextElideMode.ElideMiddle, 312))
+                "File Â· " + " ".join(message.split()), Qt.TextElideMode.ElideMiddle, 312))
             self.file_timer.start(15000)
             self.display()
 
@@ -255,7 +255,7 @@ def run_gui(args, owner=None):
                 self.hide()
                 return
             if not bitmap:
-                self.heading.setText("VIBEFLOW  ·  GENERATED ASSETS")
+                self.heading.setText("VIBEFLOW  Â·  GENERATED ASSETS")
             for child in (self.preview, self.title, self.info, self.view):
                 child.setVisible(bitmap)
             self.file_label.setVisible(attachment)
@@ -302,7 +302,7 @@ def run_gui(args, owner=None):
                 return
             label = {"exposed": "visible", "hidden": "hidden", "covered": "covered",
                      "unknown": "visibility unknown"}[result]
-            self.owner.preview_status.setText("Last popup check · " + label)
+            self.owner.preview_status.setText("Last popup check Â· " + label)
 
         def expire_frame(self):
             if self.windows and self.underMouse():
@@ -355,8 +355,8 @@ def run_gui(args, owner=None):
             self.setFixedWidth(300)
             layout = QVBoxLayout(self)
             top = QHBoxLayout()
-            top.addWidget(text_label("VIBEFLOW · FACE DISCOVERY"), 1)
-            close = QPushButton("×")
+            top.addWidget(text_label("VIBEFLOW Â· FACE DISCOVERY"), 1)
+            close = QPushButton("Ã—")
             close.clicked.connect(self.dismiss)
             top.addWidget(close)
             layout.addLayout(top)
@@ -420,10 +420,10 @@ def run_gui(args, owner=None):
             self.page_active = self.page_pending = None
             self.page_timer = QTimer(self)
             self.page_timer.timeout.connect(self.poll_page)
-            self.setWindowTitle("VibeFlow · Live bitmap history")
+            self.setWindowTitle("VibeFlow Â· Live bitmap history")
             self.resize(960, 640)
             layout = QVBoxLayout(self)
-            self.status = text_label("Searching for live bitmap producers…")
+            self.status = text_label("Searching for live bitmap producersâ€¦")
             layout.addWidget(self.status)
             controls = QHBoxLayout()
             self.finals = QCheckBox("Final images only")
@@ -524,7 +524,7 @@ def run_gui(args, owner=None):
             if frame is None:
                 return
             self.selected = frame
-            self.preview.setText("Loading preview…")
+            self.preview.setText("Loading previewâ€¦")
             self.info.setText(describe(frame) + "\n" + details(frame))
             self.original.setEnabled(True)
             self.render_preview()
@@ -549,7 +549,7 @@ def run_gui(args, owner=None):
             else:
                 self.page_pending = None
             if not self.frames:
-                self.preview.setText("Loading bitmap history…")
+                self.preview.setText("Loading bitmap historyâ€¦")
             self.older.setEnabled(False)
             if not self.page_timer.isActive():
                 self.page_timer.start(30)
@@ -654,7 +654,7 @@ def run_gui(args, owner=None):
             self.pondle_pending_count = 0
             self.pondle_last_popup = 0.0
             self.cue_window = QWidget()
-            self.cue_window.setWindowTitle("VibeFlow · CUE discoveries")
+            self.cue_window.setWindowTitle("VibeFlow Â· CUE discoveries")
             self.cue_window.resize(720, 480)
             cue_layout = QVBoxLayout(self.cue_window)
             self.cue_list = QListWidget()
@@ -697,7 +697,7 @@ def run_gui(args, owner=None):
             dance_toggle.setCheckable(True)
             dance_toggle.setChecked(self.dance.enabled)
             dance_toggle.toggled.connect(self.set_dance)
-            self.status_action = self.menu.addAction("Looking for bitmap producers…")
+            self.status_action = self.menu.addAction("Looking for bitmap producersâ€¦")
             self.status_action.setEnabled(False)
             self.menu.addSeparator()
             self.menu.addAction("Open bitmap history", self.show_history)
@@ -708,7 +708,8 @@ def run_gui(args, owner=None):
             self.preview_status.setVisible(popup_display.windows_desktop(app))
             self.menu.addAction("Open CUE discoveries", self.show_cues)
             self.menu.addAction("Open Pondles", lambda: self.pondle_window.focus())
-            self.menu.addAction("Open Potbot approvals", self.open_potbot_approvals)
+            self.menu.addAction("Review approvals in Potbot", self.open_potbot_approvals)
+            self.menu.addAction("Open web approvals (fallback)", self.open_potbot_web_approvals)
             approval_toggle = self.menu.addAction("Potbot approval prompts")
             approval_toggle.setCheckable(True)
             approval_toggle.setChecked(self.approval_notifications)
@@ -804,7 +805,24 @@ def run_gui(args, owner=None):
             self.app.exit(0)
 
         def open_potbot_approvals(self):
-            # Fixed local review destination; never a CUE-supplied URL or decision.
+            from .potbot_approvals import request_native_review
+            if getattr(self, "_approval_review_pending", False):
+                return
+            self._approval_review_pending = True
+
+            def finished(ok):
+                self._approval_review_pending = False
+                if not ok:
+                    self.tray.showMessage(
+                        "Potbot desktop unavailable",
+                        "Open the Potbot desktop and select Approvals, or choose the explicit web fallback.",
+                        QSystemTrayIcon.MessageIcon.Information, 5000,
+                    )
+
+            request_native_review(self.app, finished)
+
+        def open_potbot_web_approvals(self):
+            # An explicit fallback only; ordinary review never opens a browser.
             QDesktopServices.openUrl(QUrl(REVIEW_URL))
 
         def set_approval_notifications(self, enabled):
@@ -825,7 +843,7 @@ def run_gui(args, owner=None):
             dialog.setTextFormat(Qt.TextFormat.PlainText)
             dialog.setText(message)
             dialog.setIcon(QMessageBox.Icon.Question)
-            review = dialog.addButton("Review approvals", QMessageBox.ButtonRole.AcceptRole)
+            review = dialog.addButton("Review in Potbot", QMessageBox.ButtonRole.AcceptRole)
             later = dialog.addButton("Later", QMessageBox.ButtonRole.RejectRole)
             dialog.setDefaultButton(later)
             self.approval_popup = dialog
@@ -868,7 +886,7 @@ def run_gui(args, owner=None):
 
         def append_cues(self, events):
             for event in events:
-                item = QListWidgetItem(f"{event['producer']} · {event['kind']} · {event['subject']}")
+                item = QListWidgetItem(f"{event['producer']} Â· {event['kind']} Â· {event['subject']}")
                 item.setData(Qt.ItemDataRole.UserRole, event)
                 preview = cue_face_pixmap(event)
                 if not preview.isNull():
@@ -895,7 +913,7 @@ def run_gui(args, owner=None):
                     details[key] = {k: v for k, v in details[key].items() if k != "data"}
             self.cue_copy_embedding.setEnabled("face_embedding" in details)
             when = datetime.fromtimestamp(event['received_ns'] / 1e9).strftime("%d %b %Y %H:%M:%S")
-            self.cue_detail.setPlainText(f"{when} · {event['evidence']} · {event['summary']}\n" +
+            self.cue_detail.setPlainText(f"{when} Â· {event['evidence']} Â· {event['summary']}\n" +
                                     json.dumps(details, ensure_ascii=False, indent=2))
 
         def copy_cue_embedding(self):
@@ -1008,12 +1026,12 @@ def run_gui(args, owner=None):
                 self.prompt_potbot_approval(approval)
             state = self.receiver.status()
             text = ("Connected PIDs: " + ", ".join(map(str, state.pids)) if state.pids else
-                    "Waiting for VibeFlow producers…")
+                    "Waiting for VibeFlow producersâ€¦")
             if state.last_error:
-                text += " · " + state.last_error
+                text += " Â· " + state.last_error
             self.status_action.setText(text)
             self.tray.setToolTip("VibeFlow\n" + text)
-            self.window.status.setText(text + (f" · {self.skipped} popup previews coalesced" if self.skipped else ""))
+            self.window.status.setText(text + (f" Â· {self.skipped} popup previews coalesced" if self.skipped else ""))
             if state.error_count != self.error_count:
                 self.error_count = state.error_count
                 if self.tray.isVisible() and state.last_error:
@@ -1049,7 +1067,7 @@ def run_gui(args, owner=None):
                     if self.mode != "paused" and candidates:
                         self.dance.notify()
                         # Archive all completed files; coalesce only presentation.
-                        title = "VibeFlow · Generated asset" if len(candidates) == 1 else "VibeFlow · New generated assets"
+                        title = "VibeFlow Â· Generated asset" if len(candidates) == 1 else "VibeFlow Â· New generated assets"
                         message = describe_asset(candidates[0])
                         if len(candidates) > 1:
                             message += f" (+{len(candidates)-1} more)"
@@ -1078,7 +1096,7 @@ def run_gui(args, owner=None):
                     message = describe_pondle(pondle) + (f" (+{count - 1} more)" if count > 1 else "")
                     # Keep result text off lock screens/OS notification logs.
                     if QSystemTrayIcon.isSystemTrayAvailable():
-                        self.tray.showMessage("Potbot · Pondle received", message[:240],
+                        self.tray.showMessage("Potbot Â· Pondle received", message[:240],
                                               QSystemTrayIcon.MessageIcon.Information, 5000)
                     else:
                         self.window.status.setText(message)
@@ -1105,8 +1123,8 @@ def run_gui(args, owner=None):
                     if not preview.isNull():
                         self.face_popup.present(cue, preview, count)
                     else:
-                        self.tray.showMessage(f"{cue['producer']} · CUE{suffix}",
-                                              cue['summary'][:180] + " · " + cue['subject'][:100],
+                        self.tray.showMessage(f"{cue['producer']} Â· CUE{suffix}",
+                                              cue['summary'][:180] + " Â· " + cue['subject'][:100],
                                               QSystemTrayIcon.MessageIcon.Information, 4000)
             except Exception as exc:
                 self.window.status.setText(f"History unavailable ({type(exc).__name__})")

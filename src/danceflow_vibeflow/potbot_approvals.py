@@ -9,7 +9,52 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 NOTICE_URL = "http://127.0.0.1:3100/api/ui/approval-notices"
-REVIEW_URL = "http://127.0.0.1:3100/approvals"
+REVIEW_URL = "http://127.0.0.1:3100/approvals"  # explicit remote fallback only
+REVIEW_SOCKET = "potbot-native-approvals-v1"
+
+
+def request_native_review(parent, done):
+    """Queue a focus-only review request on the tray's Qt event loop."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtNetwork import QLocalSocket
+
+    socket = QLocalSocket(parent)
+    timer = QTimer(socket)
+    timer.setSingleShot(True)
+    finished = False
+    received = bytearray()
+
+    def finish(ok):
+        nonlocal finished
+        if finished:
+            return
+        finished = True
+        timer.stop()
+        socket.abort()
+        socket.deleteLater()
+        done(ok)
+
+    def send():
+        if socket.write(b"review-v1\n") != len(b"review-v1\n"):
+            finish(False)
+        else:
+            socket.flush()
+
+    def read():
+        if finished:
+            return
+        received.extend(bytes(socket.read(4-len(received))))
+        if len(received) >= 3:
+            finish(bytes(received) == b"ok\n")
+
+    socket.connected.connect(send)
+    socket.readyRead.connect(read)
+    socket.errorOccurred.connect(lambda _error: finish(False))
+    socket.disconnected.connect(lambda: finish(False))
+    timer.timeout.connect(lambda: finish(False))
+    timer.start(1500)
+    socket.connectToServer(REVIEW_SOCKET)
+    return socket
 
 
 @dataclass(frozen=True)
