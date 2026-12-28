@@ -2,6 +2,13 @@
 
 ## Observed state
 
+The 0.3.4 release candidate adds correlated, generic CUE progress cards with
+truthful measured or indeterminate progress, durable operation snapshots,
+terminal-state handling and a separate reusable tray popup. It retains the
+schema-1 envelope and approval semantics. The feature was reviewed in the
+merged source; package publication and real desktop deployment are separate
+checks.
+
 The 0.3.3 candidate bounds explicitly identified full video-frame previews.
 Receipt thins older frames and caps their shared cache; receiver startup and
 periodic maintenance handle existing history. Artwork, workflow image trees,

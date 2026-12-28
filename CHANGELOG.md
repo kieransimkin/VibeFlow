@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4
 
 - Add reusable, correlated CUE progress notifications. Producers can report measured or indeterminate progress and terminal status; the shared tray updates one card per operation, retains its latest snapshot across tray restarts and does not treat progress as approval.
 

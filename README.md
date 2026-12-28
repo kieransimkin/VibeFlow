@@ -11,7 +11,7 @@ The app and repository are named **VibeFlow**. The Python distribution is `dance
 After the initial release is verified:
 
 ```sh
-python -m pip install danceflow-vibeflow==0.3.3
+python -m pip install danceflow-vibeflow==0.3.4
 vibeflow
 ```
 
@@ -98,7 +98,7 @@ GPL-3.0-only; extracted from RasterMoves by Kieran Simkin. See [LICENSE](LICENSE
 
 ## Progress notifications
 
-Any CUE producer can attach a stable progress update ID and report increasing
+VibeFlow 0.3.4 lets any CUE producer attach a stable progress update ID and report increasing
 revisions. The shared tray displays determinate work when a producer measures
 a value against a maximum, and an indeterminate bar otherwise. A correlated
 card updates in place until a terminal report; use **Open progress

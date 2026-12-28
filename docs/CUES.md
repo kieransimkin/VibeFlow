@@ -19,7 +19,7 @@ Content fields are producer, kind, subject, evidence (`metadata`, `measurement`,
 
 ## Progress notifications
 
-All CUE kinds may include the optional reserved `details.progress` object;
+From VibeFlow 0.3.4, all CUE kinds may include the optional reserved `details.progress` object;
 the ordinary schema-1 envelope, transport and archive remain unchanged. The
 producer helper also accepts a `progress=` keyword, merged into details. Do
 not supply it in both places. A progress event is advisory metadata, never an

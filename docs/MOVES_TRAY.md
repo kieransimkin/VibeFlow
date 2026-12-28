@@ -15,7 +15,7 @@ with producer/job identity and checksums. See [asset transport](ASSETS.md).
 Install the independent VibeFlow package:
 
 ```sh
-python -m pip install danceflow-vibeflow==0.3.3
+python -m pip install danceflow-vibeflow==0.3.4
 vibeflow
 ```
 
