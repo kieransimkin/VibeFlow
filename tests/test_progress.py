@@ -60,13 +60,13 @@ def test_durable_snapshot_correlates_and_never_regresses(tmp_path):
     assert history.cues_since(high, include_progress=False)[2]==1
 
 
-def test_progress_qt_in_place_two_kinds(tmp_path, monkeypatch):
-    pytest.importorskip("PySide6")
-    monkeypatch.setenv("QT_QPA_PLATFORM","offscreen")
+def _exercise_progress_qt_in_place_two_kinds(tmp_path):
+    # QWidget requires QApplication, not a QCoreApplication left by another test.
+    # This helper runs only in a fresh child interpreter.
     from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QApplication
     from danceflow_vibeflow.progress_ui import ProgressNotifications
-    app=QApplication.instance() or QApplication([])
+    app=QApplication([])
     history=History(tmp_path/"history")
     class Tray:
         def geometry(self):
@@ -96,6 +96,29 @@ def test_progress_qt_in_place_two_kinds(tmp_path, monkeypatch):
         assert not panel.grab().isNull()
     finally:
         panel.close()
+
+
+def test_progress_qt_in_place_two_kinds(tmp_path):
+    pytest.importorskip("PySide6")
+    import danceflow_vibeflow
+
+    # Keep the entire real widget exercise, including its assertions, isolated
+    # from process-global Qt application state (the approval tests may already
+    # own a QCoreApplication). The child inherits the same source/installed-wheel
+    # import configuration as the parent.
+    code = (
+        "import runpy,sys; from pathlib import Path; "
+        "import danceflow_vibeflow; "
+        "assert Path(danceflow_vibeflow.__file__).resolve() == Path(sys.argv[3]).resolve(); "
+        "fixture=runpy.run_path(sys.argv[1]); "
+        "fixture['_exercise_progress_qt_in_place_two_kinds'](Path(sys.argv[2]))"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", code, __file__, str(tmp_path), danceflow_vibeflow.__file__],
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True, timeout=30,
+    )
+    assert completed.returncode == 0, completed.stderr.decode(errors="replace")
 
 
 def test_tray_real_entrypoint_reads_correlated_progress(tmp_path):
