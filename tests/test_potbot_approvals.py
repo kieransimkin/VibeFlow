@@ -43,20 +43,38 @@ def test_one_prompt_per_current_set_and_no_false_clear():
     assert tracker.observe(second)==second
 
 def test_native_review_request_is_focus_only_and_async(monkeypatch):
-    import time
+    import os
+    from pathlib import Path
     from uuid import uuid4
-    from PySide6.QtCore import QCoreApplication, QObject, QTimer
+    from danceflow_vibeflow.temporary import TemporaryDirectory
+
+    if os.name == "nt":
+        _exercise_native_review(monkeypatch, "vibeflow-test-" + uuid4().hex)
+    else:
+        # QLocalServer resolves a relative name under the process temporary
+        # directory. The CI scratch wrapper uses nested paths that can exceed
+        # sockaddr_un.sun_path (especially on macOS). Keep this synthetic
+        # socket in a short, private, preflighted directory, exactly as the
+        # other real Unix-domain IPC fixtures do.
+        with TemporaryDirectory(prefix="vf-review-", dir=Path("/tmp").resolve()) as scratch:
+            name = str(Path(scratch) / "review")
+            assert len(os.fsencode(name)) < 100
+            _exercise_native_review(monkeypatch, name)
+
+
+def _exercise_native_review(monkeypatch, name):
+    import time
+    from PySide6.QtCore import QCoreApplication, QObject
     from PySide6.QtNetwork import QLocalServer
     from danceflow_vibeflow import potbot_approvals as review
 
     app = QCoreApplication.instance() or QCoreApplication([])
     parent = QObject()
-    name = "vibeflow-test-" + uuid4().hex
     monkeypatch.setattr(review, "REVIEW_SOCKET", name)
     results = []
     received = []
     server = QLocalServer(parent)
-    assert server.listen(name)
+    assert server.listen(name), server.errorString()
 
     def accept():
         socket = server.nextPendingConnection()
@@ -69,22 +87,25 @@ def test_native_review_request_is_focus_only_and_async(monkeypatch):
         socket.readyRead.connect(read)
         read()
 
-    server.newConnection.connect(accept)
-    review.request_native_review(parent, results.append)
-    deadline = time.monotonic() + 3
-    while not results and time.monotonic() < deadline:
-        app.processEvents()
-        time.sleep(.005)
-    assert results == [True]
-    assert received == [b"review-v1\n"]
-    server.close()
-    results.clear()
-    review.request_native_review(parent, results.append)
-    deadline = time.monotonic() + 3
-    while not results and time.monotonic() < deadline:
-        app.processEvents()
-        time.sleep(.005)
-    assert results == [False]
+    try:
+        server.newConnection.connect(accept)
+        review.request_native_review(parent, results.append)
+        deadline = time.monotonic() + 3
+        while not results and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.005)
+        assert results == [True]
+        assert received == [b"review-v1\n"]
+        server.close()
+        results.clear()
+        review.request_native_review(parent, results.append)
+        deadline = time.monotonic() + 3
+        while not results and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(.005)
+        assert results == [False]
+    finally:
+        server.close()
 
 def test_new_notice_prefers_native_confirmation_without_toast(monkeypatch):
     import ast
