@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add reusable, correlated CUE progress notifications. Producers can report measured or indeterminate progress and terminal status; the shared tray updates one card per operation, retains its latest snapshot across tray restarts and does not treat progress as approval.
+
 ## 0.3.3
 
 - Automatically thin disposable full video-frame previews and cap their shared cache at 512 MiB. Clean existing previews at receiver startup, during receipt and periodically; preserve generated artwork, workflow images and all file assets.

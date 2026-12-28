@@ -163,6 +163,12 @@ class History:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, received_ns INTEGER NOT NULL,
                 instance_id TEXT NOT NULL, sequence INTEGER NOT NULL, metadata TEXT NOT NULL,
                 UNIQUE(instance_id, sequence))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS cue_progress (
+                producer TEXT NOT NULL, kind TEXT NOT NULL, update_id TEXT NOT NULL,
+                revision INTEGER NOT NULL, state TEXT NOT NULL, event_id INTEGER NOT NULL,
+                received_ns INTEGER NOT NULL, metadata TEXT NOT NULL,
+                PRIMARY KEY(producer,kind,update_id))""")
+            db.execute("CREATE INDEX IF NOT EXISTS cue_progress_event ON cue_progress(event_id)")
             db.execute("""CREATE TABLE IF NOT EXISTS pondles (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, received_ns INTEGER NOT NULL,
                 result_id TEXT NOT NULL UNIQUE, instance_id TEXT NOT NULL,
@@ -282,8 +288,42 @@ class History:
     def put_cue(self, record, event):
         clean = validated_cue(record, event)
         with self._lock, self._connection() as db:
-            db.execute("INSERT OR IGNORE INTO cues(received_ns,instance_id,sequence,metadata) VALUES (?,?,?,?)",
-                       (time.time_ns(), clean["instance_id"], clean["sequence"], json.dumps(clean)))
+            now, metadata = time.time_ns(), json.dumps(clean)
+            inserted = db.execute("INSERT OR IGNORE INTO cues(received_ns,instance_id,sequence,metadata) VALUES (?,?,?,?)",
+                                  (now, clean["instance_id"], clean["sequence"], metadata))
+            progress = clean["details"].get("progress")
+            if inserted.rowcount == 1 and progress is not None:
+                # Update the account-private snapshot in the same transaction
+                # as the raw CUE. Repeated/stale or post-terminal updates can
+                # remain observations but cannot regress the visible card.
+                db.execute("""INSERT INTO cue_progress
+                    (producer,kind,update_id,revision,state,event_id,received_ns,metadata)
+                    VALUES (?,?,?,?,?,?,?,?)
+                    ON CONFLICT(producer,kind,update_id) DO UPDATE SET
+                        revision=excluded.revision,state=excluded.state,event_id=excluded.event_id,
+                        received_ns=excluded.received_ns,metadata=excluded.metadata
+                    WHERE cue_progress.state='running' AND excluded.revision>cue_progress.revision""",
+                    (clean["producer"], clean["kind"], progress["update_id"], progress["revision"],
+                     progress["state"], inserted.lastrowid, now, metadata))
+
+    def progress_snapshot(self, *, limit=32):
+        """Recent correlated progress cards and their durable cursor at tray startup."""
+        limit = max(1, min(int(limit), 500))
+        with self._connection() as db:
+            db.execute("BEGIN")
+            high = db.execute("SELECT COALESCE(MAX(event_id),0) FROM cue_progress").fetchone()[0]
+            rows = db.execute("SELECT event_id,received_ns,metadata FROM cue_progress ORDER BY event_id DESC LIMIT ?",
+                              (limit,)).fetchall()
+        return high, [{"id": row[0], "received_ns": row[1], **json.loads(row[2])} for row in reversed(rows)]
+
+    def progress_since(self, cursor, *, limit=64):
+        """Return distinct changed operations, not just the last general CUE."""
+        limit = max(1, min(int(limit), 500))
+        with self._connection() as db:
+            rows = db.execute("SELECT event_id,received_ns,metadata FROM cue_progress WHERE event_id>? ORDER BY event_id LIMIT ?",
+                              (cursor, limit)).fetchall()
+        return (rows[-1][0] if rows else cursor,
+                [{"id": row[0], "received_ns": row[1], **json.loads(row[2])} for row in rows])
 
     def latest_cue_id(self):
         with self._connection() as db:
@@ -297,18 +337,20 @@ class History:
                               " ORDER BY id DESC LIMIT ?", (*args, limit)).fetchall()
         return [{"id": row[0], "received_ns": row[1], **json.loads(row[2])} for row in rows]
 
-    def cues_since(self, cursor, *, limit=20, prefer_face=False):
+    def cues_since(self, cursor, *, limit=20, prefer_face=False, include_progress=True):
         limit = max(1, min(int(limit), 500))
         with self._connection() as db:
             db.execute("BEGIN")
             high = max(cursor, db.execute("SELECT COALESCE(MAX(id),0) FROM cues").fetchone()[0])
-            count = db.execute("SELECT COUNT(*) FROM cues WHERE id>? AND id<=?", (cursor, high)).fetchone()[0]
-            rows = db.execute("SELECT id,received_ns,metadata FROM cues WHERE id>? AND id<=? ORDER BY id DESC LIMIT ?",
-                              (cursor, high, limit)).fetchall()
+            progress_filter = "" if include_progress else " AND json_type(metadata,'$.details.progress') IS NOT 'object'"
+            count = db.execute("SELECT COUNT(*) FROM cues WHERE id>? AND id<=?" + progress_filter,
+                               (cursor, high)).fetchone()[0]
+            rows = db.execute("SELECT id,received_ns,metadata FROM cues WHERE id>? AND id<=?" + progress_filter
+                              + " ORDER BY id DESC LIMIT ?", (cursor, high, limit)).fetchall()
             if prefer_face:
                 face = db.execute("SELECT id,received_ns,metadata FROM cues WHERE id>? AND id<=? "
                                   "AND json_extract(metadata,'$.kind') IN ('face.detected','face.cluster') "
-                                  "AND json_type(metadata,'$.details.face_preview')='object' ORDER BY id DESC LIMIT 1",
+                                  "AND json_type(metadata,'$.details.face_preview')='object'" + progress_filter + " ORDER BY id DESC LIMIT 1",
                                   (cursor, high)).fetchone()
                 if face is not None and all(row[0] != face[0] for row in rows):
                     # Preserve a visible face rather than burying it in a scan burst.

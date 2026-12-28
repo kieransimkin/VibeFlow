@@ -96,6 +96,17 @@ PRs and pushes build and test a wheel and native applications on Windows, macOS 
 
 GPL-3.0-only; extracted from RasterMoves by Kieran Simkin. See [LICENSE](LICENSE).
 
+## Progress notifications
+
+Any CUE producer can attach a stable progress update ID and report increasing
+revisions. The shared tray displays determinate work when a producer measures
+a value against a maximum, and an indeterminate bar otherwise. A correlated
+card updates in place until a terminal report; use **Open progress
+notifications** to inspect recent snapshots after dismissing the popup. Progress
+is advisory, not a permission or delivery receipt. Older tray versions still
+receive ordinary schema-1 CUEs but require an upgrade for progress cards.
+See [CUE progress producer API](docs/CUES.md#progress-notifications).
+
 ## CUE discoveries
 
 VibeFlow 0.2 adds a separate `cue` subscription over the same account-private IPC service. PixelCue and other producers can report measurements, model interpretations and discoveries without generating full bitmap attachments. Face CUEs can include a cropped JPEG and model-specific embedding or cluster centroid, displayed in discovery history and face notifications. The tray shows **Open CUE discoveries** and an independent CUE notification toggle. See [CUE protocol](docs/CUES.md) for producer API, limits and compatibility. Restart an older tray after upgrading; existing bitmap-only clients and producers remain compatible.

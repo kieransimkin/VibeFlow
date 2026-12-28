@@ -16,6 +16,7 @@ import threading
 import time
 
 from . import moves
+from .progress import checked_progress
 
 GROUP = moves.CUE_GROUP
 MAX_BYTES = 12288
@@ -95,6 +96,8 @@ def checked_content(value):
         if len(encoded) > (MAX_FACE_BYTES if face else MAX_BYTES):
             raise ValueError("CUE exceeds size limit")
         details = value["details"]
+        if "progress" in details:
+            checked_progress(details["progress"])
         if "face_embedding" in details:
             if not face:
                 raise ValueError("Face embedding on non-face CUE")
@@ -154,7 +157,7 @@ def _dispatch():
             _queue.task_done()
 
 
-def publish_cue(*, producer, kind, subject, evidence, summary, details=None):
+def publish_cue(*, producer, kind, subject, evidence, summary, details=None, progress=None):
     """Queue one discovery, never wait for IPC/model work; False means dropped/disabled.
 
     No replay or delivery guarantee. A full queue drops the newest event, leaving
@@ -163,6 +166,10 @@ def publish_cue(*, producer, kind, subject, evidence, summary, details=None):
     global _worker, _dropped
     if os.environ.get("VIBEFLOW_CUES") == "0":
         return False
+    if progress is not None:
+        if details is not None and (not isinstance(details, dict) or "progress" in details):
+            raise ValueError("CUE progress must be supplied once")
+        details = {**(details or {}), "progress": checked_progress(progress)}
     event = checked_content(dict(producer=producer, kind=kind, subject=subject,
                                  evidence=evidence, summary=summary, details={} if details is None else details))
     with _guard:

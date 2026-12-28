@@ -51,6 +51,9 @@ def run_gui(args, owner=None):
                                   QLabel, QPushButton, QListWidget, QListWidgetItem, QMenu, QCheckBox,
                                   QSplitter, QMessageBox, QAbstractItemView, QSizePolicy, QComboBox, QPlainTextEdit)
 
+    from .progress_ui import ProgressNotifications
+    from .progress import progress_key
+
     def text_label(text=""):
         label = QLabel(text)
         label.setTextFormat(Qt.TextFormat.PlainText)
@@ -707,6 +710,7 @@ def run_gui(args, owner=None):
             self.preview_status.setEnabled(False)
             self.preview_status.setVisible(popup_display.windows_desktop(app))
             self.menu.addAction("Open CUE discoveries", self.show_cues)
+            self.menu.addAction("Open progress notifications", lambda: self.progress_notifications.open())
             self.menu.addAction("Open Pondles", lambda: self.pondle_window.focus())
             self.menu.addAction("Review approvals in Potbot", self.open_potbot_approvals)
             self.menu.addAction("Open web approvals (fallback)", self.open_potbot_web_approvals)
@@ -748,6 +752,11 @@ def run_gui(args, owner=None):
             self.workflow_window = make_window(self)
             self.popup = Popup(self)
             self.face_popup = FacePopup(self)
+            self.progress_notifications = ProgressNotifications(self.tray)
+            self.progress_cursor, recent_progress = history.progress_snapshot(
+                limit=self.progress_notifications.MAX_CARDS)
+            for update in recent_progress:
+                self.progress_notifications.apply(update)  # no popup replay at startup
             self.resize_timer = QTimer()
             self.resize_timer.setSingleShot(True)
             self.resize_timer.timeout.connect(self.window.render_preview)
@@ -901,6 +910,7 @@ def run_gui(args, owner=None):
             self.settings.setValue("cueNotifications", enabled)
             if not enabled:
                 self.face_popup.dismiss()
+                self.progress_notifications.dismiss()
 
         def append_cues(self, events):
             for event in events:
@@ -1019,6 +1029,7 @@ def run_gui(args, owner=None):
             if mode == "paused":
                 self.dance.stop()
                 self.face_popup.dismiss()
+                self.progress_notifications.dismiss()
 
         def show_history(self, frame_id=None):
             # QAction.triggered supplies a bool; that is not a database ID.
@@ -1118,7 +1129,14 @@ def run_gui(args, owner=None):
                                               QSystemTrayIcon.MessageIcon.Information, 5000)
                     else:
                         self.window.status.setText(message)
-                self.cue_cursor, cues, count = self.history.cues_since(self.cue_cursor, limit=1, prefer_face=True)
+                self.progress_cursor, updates = self.history.progress_since(self.progress_cursor)
+                if updates and self.cue_window.isVisible() and self.cue_follow:
+                    self.refresh_cues()
+                for update in updates:
+                    self.progress_notifications.apply(
+                        update, popup=self.mode != "paused" and self.cue_notifications)
+                self.cue_cursor, cues, count = self.history.cues_since(
+                    self.cue_cursor, limit=1, prefer_face=True, include_progress=False)
                 if count:
                     if self.cue_window.isVisible() and self.cue_follow:
                         self.refresh_cues()
@@ -1162,6 +1180,7 @@ def run_gui(args, owner=None):
             self.show_timer.stop()
             self.popup.dismiss()
             self.face_popup.dismiss()
+            self.progress_notifications.close()
             self.window.close_pages()
             self.loader.close()
             self.workflow_window.shutdown()
@@ -1205,6 +1224,9 @@ def run_gui(args, owner=None):
                 frames = history.recent(limit=1)
                 discoveries = history.recent_cues(limit=1)
                 pondles = history.recent_pondles(limit=1)
+                _, progress = history.progress_snapshot()
+                if progress:
+                    controller.progress_notifications.open()
                 if pondles:
                     controller.pondle_window.focus()
                 if discoveries:
@@ -1226,6 +1248,10 @@ def run_gui(args, owner=None):
                             controller.cue_preview.pixmap().isNull() or controller.face_popup.preview.pixmap().isNull()
                             or ("face_embedding" in discoveries[0]["details"] and not controller.cue_copy_embedding.isEnabled())):
                         app.exit(4)
+                    elif progress and (len(controller.progress_notifications.cards) != len(progress)
+                            or any(controller.progress_notifications.cards[progress_key(update)].event != update
+                                   for update in progress)):
+                        app.exit(6)
                     elif frames and (controller.popup.frame_id != frames[0].id or
                                    controller.popup.preview.pixmap() is None or
                                    controller.popup.preview.pixmap().isNull()):
