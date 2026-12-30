@@ -21,7 +21,8 @@ from .cues import GROUP as CUE_GROUP, validated_cue
 from .pondles import GROUP as PONDLE_GROUP, validated_pondle
 from .moves_workflow import ROLES, checked_workflow
 from .temporary import allocate_file
-from .preview_retention import is_render_preview, preview_budget, prune
+from .preview_retention import (is_render_preview, preview_budget, prune,
+                                is_raster_preview, raster_preview_budget, prune_raster)
 
 log = logging.getLogger(__name__)
 # 64 MP RGBA (the normal producer limit) fits comfortably; do not accept an
@@ -111,6 +112,14 @@ def validated_event(record, metadata, payload) -> dict:
         role = metadata.get("workflow_role")
         if isinstance(role, str) and role in ROLES:
             clean["workflow_role"] = role
+    # Invalid/unknown role text is intentionally not presented to the UI, but
+    # must never turn a protected bitmap into an unregistered disposable one.
+    if (clean["producer"] == "RasterMoves" and clean["stage"] in ("tile", "stitched")
+            and ("role" in metadata
+                 or ("workflow" in metadata and workflow is None)
+                 or ("workflow_role" in metadata and "workflow_role" not in clean)
+                 or (isinstance(metadata.get("workflow"), dict) and "role" in metadata["workflow"]))):
+        clean["retention_protected"] = True
     # Refinement pads edge tiles beyond the logical canvas, but its core
     # must be inside both the canvas and the attached bitmap.
     if rect[0] + width > canvas[0] or rect[1] + height > canvas[1]:
@@ -137,7 +146,8 @@ class History:
     Writes are serialized; files are committed before acknowledgement. A crash
     between file rename and SQLite commit can leave an unindexed PNG (a retry
     of that event safely replaces it). Disposable video previews have bounded
-    retention; generated artwork, workflow images and file assets are preserved.
+    retention; raster intermediate previews have a separate cache. Final artwork,
+    protected workflow images and file assets are preserved.
     """
     def __init__(self, root: Path):
         self.root = Path(root).expanduser().absolute()
@@ -150,6 +160,10 @@ class History:
             raise OSError("History database must not be a symbolic link")
         self._lock = threading.Lock()
         self.preview_bytes = preview_budget()
+        self.raster_preview_bytes = raster_preview_budget()
+        self._raster_first = True
+        self._raster_count = self._raster_pending_bytes = 0
+        self._retention_errors = {}
         self._preview_count = self._preview_pending_bytes = 0
         self.retention_error = None
         with self._connection() as db:
@@ -183,6 +197,10 @@ class History:
             db.execute("CREATE INDEX IF NOT EXISTS render_preview_lookup ON frames(id) "
                        "WHERE json_extract(metadata,'$.producer')='FrameRudiments' "
                        "AND json_extract(metadata,'$.phase')='render-frame'")
+            db.execute("CREATE INDEX IF NOT EXISTS raster_preview_lookup ON frames(id) "
+                       "WHERE json_extract(metadata,'$.producer')='RasterMoves' "
+                       "AND stage IN ('tile','stitched')")
+            db.execute("CREATE INDEX IF NOT EXISTS frame_path_lookup ON frames(relative_path)")
         # The parent is already private; also limit the database itself on Unix.
         if os.name != "nt":
             self.db.chmod(0o600)
@@ -214,16 +232,44 @@ class History:
                 except (OSError, sqlite3.Error, ValueError) as exc:
                     # The received frame is committed; do not turn housekeeping
                     # failure into a false negative transport acknowledgement.
-                    self.retention_error = f"Preview cleanup failed ({type(exc).__name__})"
+                    self._retention_status("video", f"Preview cleanup failed ({type(exc).__name__})")
+                    log.warning(self.retention_error)
+        if self.raster_preview_bytes and is_raster_preview(frame.metadata):
+            with self._lock:
+                self._raster_count += 1
+                self._raster_pending_bytes += len(payload)
+                due = (self._raster_first or self._raster_count >= 8
+                       or self._raster_pending_bytes >= 64 * 1024**2)
+                if due:
+                    self._raster_first = False
+                    self._raster_count = self._raster_pending_bytes = 0
+            if due:
+                try:
+                    self.prune_raster_previews()
+                except (OSError, sqlite3.Error, ValueError) as exc:
+                    self._retention_status("raster", f"Raster preview cleanup failed ({type(exc).__name__})")
                     log.warning(self.retention_error)
         return frame
+
+    def _retention_status(self, policy, error):
+        with self._lock:
+            self._retention_errors[policy] = error
+            self.retention_error = "; ".join(v for v in self._retention_errors.values() if v) or None
 
     def prune_render_previews(self):
         with self._lock:
             result = prune(self)
-        self.retention_error = "Preview cleanup has locked or changed files" if result.failed else None
+        self._retention_status("video", "Preview cleanup has locked or changed files" if result.failed else None)
         if result.removed:
             log.info("Preview cleanup removed %s cached frames (%s bytes)", result.removed, result.bytes_removed)
+        return result
+
+    def prune_raster_previews(self):
+        with self._lock:
+            result = prune_raster(self)
+        self._retention_status("raster", "Raster preview cleanup has locked or changed files" if result.failed else None)
+        if result.removed:
+            log.info("Raster preview cleanup removed %s cached bitmaps (%s bytes)", result.removed, result.bytes_removed)
         return result
 
     def _put(self, record, metadata, payload) -> Frame:
@@ -233,6 +279,9 @@ class History:
         path = directory / f"{sequence:020d}.png"
         with self._lock:
             with self._connection() as db:
+                # Serialize the file replacement as well as its database row
+                # against pruning by another History/archive writer.
+                db.execute("BEGIN IMMEDIATE")
                 existing = db.execute("SELECT id, received_ns, metadata, relative_path, size_bytes FROM frames "
                                       "WHERE instance_id=? AND sequence=?", (instance, sequence)).fetchone()
                 if existing is not None and path.is_file():
@@ -647,12 +696,14 @@ class Receiver:
         try:
             while not self._stop.is_set():
                 if time.monotonic() >= maintenance_due:
-                    try:
-                        await asyncio.to_thread(self.history.prune_render_previews)
-                        if self.history.retention_error:
-                            self._report(self.history.retention_error)
-                    except (OSError, sqlite3.Error, ValueError) as exc:
-                        self._report(f"Preview cleanup failed ({type(exc).__name__})")
+                    for policy, cleanup in (("video", self.history.prune_render_previews),
+                                            ("raster", self.history.prune_raster_previews)):
+                        try:
+                            await asyncio.to_thread(cleanup)
+                        except (OSError, sqlite3.Error, ValueError) as exc:
+                            self.history._retention_status(policy, f"Preview cleanup failed ({type(exc).__name__})")
+                    if self.history.retention_error:
+                        self._report(self.history.retention_error)
                     maintenance_due = time.monotonic() + 60
                 try:
                     records = {r["instance_id"]: r for r in discover(self.registry)

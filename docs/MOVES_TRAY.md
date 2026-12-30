@@ -113,8 +113,8 @@ timeout. No automatic download or installation is performed.
   by the next preview. The popup scheduler shows at most about 1.3 updates per
   second, retains at most 20 pending popup records, and coalesces older popup
   candidates during bursts. The history status reports coalesced previews.
-  **The archive does not drop successfully received images when previews are
-  coalesced.** It stores tiles, inference, working, stitched and final images.
+  **Popup coalescing itself does not drop archived images.** The separate
+  retention policies may expire disposable previews after receipt.
 - History supports following new images, paginating older entries, filtering
   final images, inspecting placement/sequence/model metadata and opening the
   original PNG in the system viewer. Uncheck Follow latest to inspect an older
@@ -137,8 +137,9 @@ with a `tray/` suffix (for example `%LOCALAPPDATA%\\RasterMoves\\tray` on Window
 `history.sqlite3` contains the metadata index. Only one tray runs per account, irrespective of the selected archive. A custom directory must be private to the current account.
 
 Full video-frame previews have [automatic bounded retention](PREVIEW_RETENTION.md)
-with a default 512 MiB cache. Artwork, tiles, workflow images and file assets
-are preserved; monitor their disk usage separately. To start a fresh archive, quit the tray and move the entire
+with a default 512 MiB cache. RasterMoves tile and stitched intermediate
+previews have a separate 1 GB cache. Final artwork, protected workflow
+outputs/fragments and file assets are preserved; monitor their usage separately. To start a fresh archive, quit the tray and move the entire
 archive directory (including SQLite files and `images/`) to a safe location, or
 choose a new `--history-dir`. Do not delete individual images while a tray is
 running if you want its index to remain complete. Windows profile permissions

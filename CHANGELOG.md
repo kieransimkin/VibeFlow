@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Automatically bound RasterMoves tile/stitched intermediate preview history to 1 GB independently of the existing video-preview cache. Retain the newest intermediate, final bitmaps, protected workflow images and original assets. Clean old history at receiver startup and during receipt, with transactional archive checks and no producer or wire changes.
+
 ## 0.3.4
 
 - Add reusable, correlated CUE progress notifications. Producers can report measured or indeterminate progress and terminal status; the shared tray updates one card per operation, retains its latest snapshot across tray restarts and does not treat progress as approval.

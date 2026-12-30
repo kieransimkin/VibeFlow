@@ -2,6 +2,12 @@
 
 ## Observed state
 
+The next source update adds a separate default 1 GB decimal RasterMoves
+intermediate tile/stitched cache, including grouped previews without a
+protected role. Finals, registered outputs, protected roles and original file
+assets stay persistent. Receiver maintenance and same-archive writer
+transactions enforce retention; deployment and desktop receipt remain separate.
+
 The 0.3.4 release candidate adds correlated, generic CUE progress cards with
 truthful measured or indeterminate progress, durable operation snapshots,
 terminal-state handling and a separate reusable tray popup. It retains the

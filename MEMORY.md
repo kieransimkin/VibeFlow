@@ -1,5 +1,14 @@
 # Development memory
 
+## Raster intermediate storage (2026-12-30)
+
+The independent RasterMoves archive cap treats exact tile/stitched intermediate
+bitmaps, including valid grouped previews, as disposable; 1 GB decimal by
+default. Unknown/explicit non-intermediate workflow roles, final-stage bitmaps
+and file assets are preserved. Source-side synthetic History/Receiver tests
+exercise automatic cleanup, workflow output reconstruction and concurrent
+receipt; actual deployed tray changes are separate.
+
 ## Render-preview storage (2026-12-18)
 
 A receiver archived one full PNG per final video frame without eviction.

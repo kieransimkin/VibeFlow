@@ -21,7 +21,9 @@ Use `python -m danceflow_vibeflow` as an alternative. For development: `python -
 
 Video-frame previews now have automatic cleanup: selected frames are kept in
 a shared 512 MiB cache, including cleanup of older history on tray startup.
-Generated artwork, workflow images and finished videos remain persistent.
+RasterMoves tile and stitched intermediate previews separately share a 1 GB
+cache. Final artwork, protected workflow outputs/fragments, original assets and
+finished videos remain persistent.
 See [retention, configuration and measured example](docs/PREVIEW_RETENTION.md).
 
 VibeFlow 0.2.0 discovers independent named producer sockets in addition to the

@@ -1,4 +1,4 @@
-"""Bounded cache for disposable video-frame previews; never prune artwork/assets."""
+"""Bounded independent caches for disposable video and raster intermediate previews."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -8,8 +8,10 @@ import re
 import stat
 
 from .temporary import ordinary_directory
+from .moves_workflow import checked_workflow
 
 DEFAULT_PREVIEW_BYTES = 512 * 1024**2
+DEFAULT_RASTER_PREVIEW_BYTES = 1_000_000_000
 PREVIEW_STRIDE = 60
 _INSTANCE = re.compile(r"[0-9a-f]{32}\Z")
 
@@ -30,6 +32,26 @@ def is_render_preview(m: dict) -> bool:
             and not m.get("workflow") and not m.get("workflow_role")
             and m.get("canvas") == [m.get("width"), m.get("height")]
             and m.get("rect") == [0, 0, m.get("width"), m.get("height")])
+
+
+def raster_preview_budget() -> int:
+    """Decimal bytes; zero explicitly opts out of raster intermediate retention."""
+    value = os.environ.get("VIBEFLOW_RASTER_PREVIEW_BYTES", str(DEFAULT_RASTER_PREVIEW_BYTES))
+    if not value.isascii() or not value.isdecimal():
+        raise ValueError("VIBEFLOW_RASTER_PREVIEW_BYTES must be a nonnegative integer")
+    return int(value)
+
+
+def is_raster_preview(m: dict) -> bool:
+    """Only explicit RasterMoves intermediate bitmaps, including grouped previews."""
+    if (m.get("producer") != "RasterMoves" or m.get("stage") not in ("tile", "stitched")
+            or m.get("retention_protected") or "role" in m):
+        return False
+    if "workflow" not in m:
+        return "workflow_role" not in m
+    workflow = m["workflow"]
+    return (isinstance(workflow, dict) and checked_workflow(workflow) == workflow
+            and ("workflow_role" not in m or m["workflow_role"] == "intermediate"))
 
 
 @dataclass(frozen=True)
@@ -120,3 +142,92 @@ def prune(history) -> PruneResult:
             removed += 1
             released += size
         return PruneResult(removed, released, len(keep), remaining, failed)
+
+
+def _ordinary_raster_file(path, size):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or path.is_symlink()
+            or getattr(info, "st_file_attributes", 0)
+            & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+            or info.st_nlink != 1 or info.st_size != size):
+        raise OSError("Raster preview is not an unchanged ordinary archive file")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def prune_raster(history) -> PruneResult:
+    """Oldest-first under the same archive writer transaction as receipt.
+
+    Do not inspect or follow producer source paths. Keep protected workflow roles
+    and all final-stage bitmaps; only disposable tile/stitched PNG rows expire.
+    """
+    budget = history.raster_preview_bytes
+    if not budget:
+        return PruneResult()
+    if not ordinary_directory(history.root) or not ordinary_directory(history.images):
+        raise OSError("Raster preview cleanup refuses a redirected archive")
+    with history._connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute(
+            "SELECT id,instance_id,sequence,stage,metadata,relative_path,size_bytes FROM frames "
+            "WHERE json_extract(metadata,'$.producer')='RasterMoves' "
+            "AND stage IN ('tile','stitched') ORDER BY id").fetchall()
+        candidates = []
+        failed = retained = remaining = 0
+        for ident, instance, sequence, stage, raw, relative, size in rows:
+            m = json.loads(raw)
+            if not is_raster_preview(m):
+                continue
+            if type(size) is not int or size <= 0:
+                failed += 1
+                continue
+            if (not isinstance(instance, str) or not _INSTANCE.fullmatch(instance)
+                    or type(sequence) is not int or sequence <= 0
+                    or (instance, sequence, stage) != (m.get("instance_id"), m.get("sequence"), m.get("stage"))
+                    or relative != f"images/{instance}/{sequence:020d}.png"
+                    or db.execute("SELECT 1 FROM frames WHERE relative_path=? AND id<>? LIMIT 1",
+                                  (relative, ident)).fetchone() is not None):
+                failed += 1
+                continue
+            path = history.root / relative
+            try:
+                if not ordinary_directory(path.parent):
+                    raise OSError("Raster preview cleanup refuses a redirected instance")
+            except OSError:
+                failed += 1
+                continue
+            try:
+                identity = _ordinary_raster_file(path, size)
+            except FileNotFoundError:
+                # Interrupted unlink/commit; never reconcile any protected row.
+                db.execute("DELETE FROM frames WHERE id=?", (ident,))
+                continue
+            except OSError:
+                failed += 1
+                retained += 1
+                remaining += size
+                continue
+            candidates.append((ident, path, size, identity))
+            remaining += size
+            retained += 1
+        if not candidates:
+            return PruneResult(retained=retained, retained_bytes=remaining, failed=failed)
+        newest = candidates[-1][0]
+        removed = released = 0
+        for ident, path, size, identity in candidates:
+            if remaining <= budget or ident == newest:
+                break
+            try:
+                if (not ordinary_directory(history.root) or not ordinary_directory(history.images)
+                        or not ordinary_directory(path.parent)
+                        or _ordinary_raster_file(path, size) != identity):
+                    raise OSError("Raster preview path changed during cleanup")
+                path.unlink()
+            except OSError:
+                failed += 1
+                continue
+            db.execute("DELETE FROM frames WHERE id=?", (ident,))
+            remaining -= size
+            retained -= 1
+            removed += 1
+            released += size
+        return PruneResult(removed, released, retained, remaining, failed)
